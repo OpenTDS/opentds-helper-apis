@@ -1683,9 +1683,9 @@ Only points recorded with `raw=true` are exported (they are kept 7 days); withou
 
 ### 3.10 `recon` — reconcile what a test submitted with what was processed
 
-**Concept.** Two sides. `recon/expect` records that the test **submitted** a record — an email address, an order or case number, a participant id. `recon/confirm` records that a record was **seen processed** — in an email caught with `mail/pop`, a text, a webhook, a database row, an API lookup. Records are matched **by count** on a **match key**: a key expected 3 times needs 3 confirmations. Nothing is ever deduplicated — a value sent twice is two records. `recon/get` gives the counts; `recon/list` gives the groups behind them. The `key` parameter is the reconciliation set: use one per run.
+**Concept.** Two sides. `recon/expect` records that the test **submitted** a record — an email address, an order, case or ticket number. `recon/confirm` records that a record was **seen processed** — in an email caught with `mail/pop`, a text, a webhook, a database row, an API lookup. Records are matched **by count** on a **match key**: a key expected 3 times needs 3 confirmations. Nothing is ever deduplicated — a value sent twice is two records. `recon/get` gives the counts; `recon/list` gives the groups behind them. The `key` parameter is the reconciliation set: use one per run.
 
-The match key is the value itself — or, with **`suffix=N`** on the key's first write, its **last N characters**. That lets the expected side send full values (`609829094`) and the confirmed side masked ones (`xxxxx9094`, or just `9094`). The full values are kept and reported as `candidates`.
+The match key is the value itself — or, with **`suffix=N`** on the key's first write, its **last N characters**. That lets the expected side send full values (`209829094`) and the confirmed side masked ones (`xxxxx9094`, or just `9094`). The full values are kept and reported as `candidates`.
 
 Every match key is a **group**, in one of five states:
 
@@ -1721,13 +1721,13 @@ Every match key is a **group**, in one of five states:
 
 ```
 GET {BASE_URL}/recon/expect?key=run42-signups&value=jane.doe@example.com&ignorecase=true
-GET {BASE_URL}/recon/expect?key=run42-sms&value=609829094&suffix=4
+GET {BASE_URL}/recon/expect?key=run42-sms&value=209829094&suffix=4
 GET {BASE_URL}/recon/expect?key=run42-orders&value=ORD-1001&amount=120.00&status=lodged
 ```
 
 Response (200) — the second call:
 ```json
-{ "key": "run42-sms", "ignorecase": false, "suffix": 4, "value": "609829094", "match": "9094", "status": "short", "previousStatus": null, "expected": 1, "confirmed": 0 }
+{ "key": "run42-sms", "ignorecase": false, "suffix": 4, "value": "209829094", "match": "9094", "status": "short", "previousStatus": null, "expected": 1, "confirmed": 0 }
 ```
 
 `expected` and `confirmed` are the group's counts after this record.
@@ -1738,8 +1738,8 @@ Response (200) — the second call:
 POST {BASE_URL}/recon/expect?key=run42-sms&suffix=4
 Content-Type: text/plain
 
-609829094
-609889890
+209829094
+209889890
 ```
 
 * **text** — one value per line; blank lines and lines starting with `#` are skipped.
@@ -1819,7 +1819,7 @@ Response (200):
 ```json
 { "key": "run42-sms", "status": "unreconciled", "total": 78, "start": 1, "returned": 78,
   "groups": [ { "value": "7377", "status": "short", "expected": 3, "confirmed": 2, "shortBy": 1,
-                "candidates": ["609857377", "609887377", "609937377"], "confirmedValues": ["xxxxx7377"],
+                "candidates": ["209857377", "209887377", "209937377"], "confirmedValues": ["xxxxx7377"],
                 "expectedTime": 1795680000, "confirmedTime": 1795680042, "latencyMs": 41875 }, … ] }
 ```
 
@@ -1841,7 +1841,7 @@ GET {BASE_URL}/recon/cyclepop?key=run42-sms
 Response (200):
 ```json
 { "key": "run42-sms", "exhausted": false, "value": "0661", "checks": 2,
-  "group": { "value": "0661", "status": "short", "expected": 1, "confirmed": 0, "shortBy": 1, "candidates": ["609850661"], "expectedTime": 1795680000, "checks": 2 } }
+  "group": { "value": "0661", "status": "short", "expected": 1, "confirmed": 0, "shortBy": 1, "candidates": ["209850661"], "expectedTime": 1795680000, "checks": 2 } }
 ```
 
 Returns the `short` group handed out **least recently** and moves it to the back, so several checker scripts each get a different one and every short key comes round in turn. It is **not consuming**: the group stays short until enough confirmations arrive. `exhausted: true` (200) when no group is short. `checks` = how many times it has been handed out. Use it when nothing tells you that a submission was processed, so a script has to go and look (recipe 4.19).
@@ -2754,23 +2754,23 @@ After the run:
 
 ### 4.20 Full values against masked ones (only the last digits are shown)
 
-A system sends each participant a text that shows only the last 4 digits of their id (`Participant number: xxxxx9094`). The test knows the full ids. Several participants can share the same last 4 digits.
+A system sends a text for each ticket that shows only the last 4 digits of its number (`Ticket number: xxxxx9094`). The test knows the full ticket numbers. Several tickets can share the same last 4 digits.
 
 ```
-1. POST /v1/recon/expect?key=<key>&suffix=4          body: the full ids, one per line
+1. POST /v1/recon/expect?key=<key>&suffix=4          body: the full ticket numbers, one per line
       → suffix=4 on the FIRST write: every value is matched on its last 4 characters
 2. POST /v1/recon/confirm?key=<key>                   body: what each text shows, one per line
       (xxxxx9094, or just 9094 — both match on 9094)
 3. GET /v1/recon/get?key=<key>
-      → outstanding = texts not received, in records; ambiguousGroups = keys shared by several ids
+      → outstanding = texts not received, in records; ambiguousGroups = keys shared by several ticket numbers
 4. GET /v1/recon/list?key=<key>&status=unreconciled&limit=1000
       → { "value": "7377", "status": "short", "expected": 3, "confirmed": 2, "shortBy": 1,
-          "candidates": ["609857377", "609887377", "609937377"] }
-        = one of these three did not receive a text
+          "candidates": ["209857377", "209887377", "209937377"] }
+        = the text for one of these three tickets never arrived
 ```
 
-* Two participants sharing `1262` with one text arriving is `short` by 1 — never `matched`. With both texts it is `reconciledByCount`.
-* The candidates are the most that can be said: the text does not say which participant it was for.
+* Two tickets sharing `1262` with one text arriving is `short` by 1 — never `matched`. With both texts it is `reconciledByCount`.
+* The candidates are the most that can be said: the text does not say which ticket it was for.
 
 ## 5. Errors and troubleshooting
 
