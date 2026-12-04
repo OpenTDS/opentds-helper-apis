@@ -42,7 +42,7 @@
   },
   {
    "name": "webhook",
-   "description": "Capture inbound webhooks from a system under test and read them back.",
+   "description": "Capture inbound webhooks from a system under test and read them back: all at once (list, newest first) or one at a time in arrival order (pop).",
    "summary": "Webhooks"
   },
   {
@@ -9341,7 +9341,7 @@
     ],
     "operationId": "webhookList",
     "summary": "List captured webhooks for a key (newest first)",
-    "description": "Returns events newest first with count and more (true when limit cut the list). since narrows to events received at or after that time; wait holds the request open until at least one matching event exists - the way to wait for a webhook without a polling loop. Capture the time just before triggering the action, pass it as since, and use wait=20.",
+    "description": "Returns events newest first with count and more (true when limit cut the list). since narrows to events received at or after that time; wait holds the request open until at least one matching event exists - the way to wait for a webhook without a polling loop. Capture the time just before triggering the action, pass it as since, and use wait=20. At most 500 events per call, and they are always the NEWEST matching ones: since=1 with more:true does not give the oldest. To go through events one at a time in the order they arrived, use webhook/pop.",
     "parameters": [
      {
       "name": "key",
@@ -9385,7 +9385,7 @@
        "minimum": 1,
        "maximum": 500
       },
-      "description": "Maximum events to return, 1-500. Default 50."
+      "description": "Maximum events to return, 1-500 (larger values are treated as 500). Default 50."
      }
     ],
     "responses": {
@@ -9522,6 +9522,292 @@
     }
    }
   },
+  "/webhook/pop": {
+   "get": {
+    "tags": [
+     "webhook"
+    ],
+    "operationId": "webhookPop",
+    "summary": "Take the next captured webhook for a key (oldest first)",
+    "description": "Hands out captured events one at a time in the order they were received, each exactly once per key, however many scripts call it. Events are not deleted: webhook/list still shows them and webhook/reset rewinds the pointer. An event is handed out only once it is settle seconds old (default 2), so a concurrent receive that is still being written cannot be overtaken and skipped; a younger one gives exhausted:true with pending:true and is not consumed - use wait. Loop until exhausted is true to step through every event.",
+    "parameters": [
+     {
+      "name": "key",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string"
+      },
+      "description": "Namespace, usually one per test run. 1-128 characters: letters, digits and . _ - : @ + =, starting with a letter, digit or +. Case-sensitive.",
+      "example": "run-7Q2K9ZX4M1"
+     },
+     {
+      "name": "wait",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 20
+      },
+      "description": "Seconds (0-20) to hold the request open until an event can be handed out. Default 0."
+     },
+     {
+      "name": "settle",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "default": 2,
+       "minimum": 0,
+       "maximum": 10
+      },
+      "description": "Seconds (0-10) an event must have been stored before pop hands it out. Default 2. 0 is safe only when a single sender sends one request at a time."
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "key",
+          "exhausted",
+          "remaining",
+          "waitedMs"
+         ],
+         "description": "When exhausted is false: the event (every field webhook/list returns for one event) plus exhausted, remaining, remainingCapped, waitedMs and ageSeconds.",
+         "properties": {
+          "key": {
+           "type": "string"
+          },
+          "seq": {
+           "type": "string"
+          },
+          "receivedTime": {
+           "type": "integer"
+          },
+          "receivedTimeMs": {
+           "type": "integer"
+          },
+          "method": {
+           "type": "string"
+          },
+          "query": {
+           "type": "object",
+           "additionalProperties": {
+            "type": "string"
+           }
+          },
+          "headers": {
+           "type": "object",
+           "additionalProperties": {
+            "type": "string"
+           }
+          },
+          "sourceIp": {
+           "type": "string"
+          },
+          "contentType": {
+           "type": "string"
+          },
+          "bytes": {
+           "type": "integer"
+          },
+          "body": {
+           "type": [
+            "string",
+            "null"
+           ],
+           "description": "The body exactly as sent; null when exhausted."
+          },
+          "json": {},
+          "bodyBase64": {
+           "type": "string"
+          },
+          "exhausted": {
+           "type": "boolean",
+           "description": "true when no event was handed out (body is then null). Not an error."
+          },
+          "pending": {
+           "type": "boolean",
+           "description": "Only when exhausted: an event exists but arrived less than settle seconds ago. It has NOT been consumed; call again with wait."
+          },
+          "remaining": {
+           "type": "integer",
+           "description": "Unread events after this one, counted up to 100."
+          },
+          "remainingCapped": {
+           "type": "boolean",
+           "description": "true when there are more than 100 unread events (remaining is then 100)."
+          },
+          "waitedMs": {
+           "type": "integer"
+          },
+          "ageSeconds": {
+           "type": "integer",
+           "description": "Seconds since the event was received."
+          },
+          "comment": {
+           "type": "string",
+           "description": "Only when exhausted: why nothing was handed out."
+          }
+         },
+         "additionalProperties": true
+        },
+        "examples": {
+         "event": {
+          "summary": "An event",
+          "value": {
+           "key": "run-7Q2K9ZX4M1",
+           "exhausted": false,
+           "remaining": 2,
+           "remainingCapped": false,
+           "waitedMs": 0,
+           "ageSeconds": 41,
+           "seq": "001796311226951-5284212",
+           "receivedTime": 1796311226,
+           "receivedTimeMs": 1796311226951,
+           "method": "POST",
+           "query": {},
+           "headers": {
+            "content-type": "application/json"
+           },
+           "sourceIp": "203.0.113.10",
+           "contentType": "application/json",
+           "bytes": 26,
+           "body": "{\"event\":\"order.paid\",\"n\":1}",
+           "json": {
+            "event": "order.paid",
+            "n": 1
+           }
+          }
+         },
+         "exhausted": {
+          "summary": "Nothing more",
+          "value": {
+           "key": "run-7Q2K9ZX4M1",
+           "exhausted": true,
+           "body": null,
+           "remaining": 0,
+           "waitedMs": 20004,
+           "comment": "no more events"
+          }
+         },
+         "pending": {
+          "summary": "One arriving, not handed out yet",
+          "value": {
+           "key": "run-7Q2K9ZX4M1",
+           "exhausted": true,
+           "body": null,
+           "remaining": 0,
+           "waitedMs": 0,
+           "pending": true,
+           "comment": "an event arrived less than 2 s ago and is not handed out yet; call again (use wait) - it has NOT been consumed"
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/Error"
+     },
+     "default": {
+      "$ref": "#/components/responses/Error"
+     }
+    }
+   }
+  },
+  "/webhook/reset": {
+   "get": {
+    "tags": [
+     "webhook"
+    ],
+    "operationId": "webhookReset",
+    "summary": "Rewind webhook/pop for a key, keeping the events",
+    "description": "The next webhook/pop returns the oldest event again, or with since the first event received at or after that time - so a run can step through only its own events in a shared key. Works before any event has arrived. remaining is how many pops will succeed from the new position (up to 100).",
+    "parameters": [
+     {
+      "name": "key",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string"
+      },
+      "description": "Namespace, usually one per test run. 1-128 characters: letters, digits and . _ - : @ + =, starting with a letter, digit or +. Case-sensitive.",
+      "example": "run-7Q2K9ZX4M1"
+     },
+     {
+      "name": "since",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "number"
+      },
+      "description": "Start at the first event received at or after this UTC epoch time (seconds or milliseconds). Omit to start at the oldest event.",
+      "example": 1759112340
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "key",
+          "reset",
+          "remaining",
+          "remainingCapped",
+          "comment"
+         ],
+         "properties": {
+          "key": {
+           "type": "string"
+          },
+          "reset": {
+           "type": "boolean"
+          },
+          "remaining": {
+           "type": "integer",
+           "description": "Events pop will hand out from the new position, counted up to 100."
+          },
+          "remainingCapped": {
+           "type": "boolean"
+          },
+          "sinceMs": {
+           "type": "integer",
+           "description": "The since you passed, in milliseconds (only when given)."
+          },
+          "comment": {
+           "type": "string"
+          }
+         }
+        },
+        "example": {
+         "key": "run-7Q2K9ZX4M1",
+         "reset": true,
+         "remaining": 100,
+         "remainingCapped": true,
+         "comment": "pointer reset to the first event"
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/Error"
+     },
+     "default": {
+      "$ref": "#/components/responses/Error"
+     }
+    }
+   }
+  },
   "/webhook/clear": {
    "get": {
     "tags": [
@@ -9529,7 +9815,7 @@
     ],
     "operationId": "webhookClear",
     "summary": "Delete all captured webhooks for a key",
-    "description": "Idempotent.",
+    "description": "Idempotent. Also removes the webhook/pop pointer.",
     "parameters": [
      {
       "name": "key",

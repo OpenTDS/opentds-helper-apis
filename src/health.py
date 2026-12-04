@@ -47,7 +47,7 @@ from concurrent.futures import ThreadPoolExecutor, wait as wait_futures
 import boto3
 from botocore.exceptions import ClientError
 
-from common import ApiError, base_url, build_info, respond, run
+from common import ApiError, base_url, build_info, respond, run, scrub
 
 TABLE = os.environ.get('HEALTH_TABLE', 'health')
 MAIL_DOMAIN = os.environ.get('MAIL_DOMAIN', '')
@@ -454,7 +454,7 @@ def _probe(name, fn, ctx):
     except TimeoutError:
         out = {'status': 'timeout', 'error': 'did not finish within %d s' % DEADLINE_S}
     except Exception as e:     # noqa: BLE001 - a probe bug is a failed probe, not a 500
-        out = {'status': 'fail', 'error': '%s: %s' % (type(e).__name__, e)}
+        out = {'status': 'fail', 'error': scrub('%s: %s' % (type(e).__name__, e))}
     out['elapsedMs'] = int((time.time() - started) * 1000)
     out['requests'] = sub.calls
     if sub.builds:

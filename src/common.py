@@ -228,10 +228,53 @@ def raw(status, body, content_type, headers=None, base64_body=False):
     return out
 
 
+# AWS error messages name the account, roles, functions and tables
+# ("User: arn:aws:sts::123456789012:assumed-role/..."). None of that is the
+# caller's business: scrub it from every error we return.
+_ARN = re.compile(r'arn:aws[a-z-]*:[A-Za-z0-9-]*:[A-Za-z0-9-]*:(\d{12})?:[^\s"\',;)]*')
+_ACCOUNT = re.compile(r'(?<!\d)\d{12}(?!\d)')
+# Only these are scrubbed: 'received' and the like echo the caller's own input.
+_SCRUB_KEYS = ('error', 'detail', 'hint', 'message')
+
+
+def scrub(text):
+    """text with AWS ARNs and account ids replaced by placeholders."""
+    if not isinstance(text, str):
+        return text
+    return _ACCOUNT.sub('<account>', _ARN.sub('<aws-resource>', text))
+
+
+def _scrub_value(v):
+    if isinstance(v, str):
+        return scrub(v)
+    if isinstance(v, dict):
+        return {k: _scrub_value(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [_scrub_value(x) for x in v]
+    return v
+
+
 def error(status, message, **extra):
-    body = {'error': message, 'status': status}
-    body.update(extra)
+    body = {'error': scrub(message), 'status': status}
+    body.update({k: (_scrub_value(v) if k in _SCRUB_KEYS else v) for k, v in extra.items()})
     return respond(status, body)
+
+
+def internal_error(event, exc):
+    """The last-resort 500: full details to the log, none to the caller."""
+    import traceback
+    rid = ((event or {}).get('requestContext') or {}).get('requestId') or ''
+    print(f'INTERNAL_ERROR requestId={rid}')
+    traceback.print_exc()
+    extra = {'errorType': type(exc).__name__}
+    code = (getattr(exc, 'response', None) or {}).get('Error', {}).get('Code') \
+        if isinstance(getattr(exc, 'response', None), dict) else None
+    if code:
+        extra['code'] = code          # e.g. AccessDeniedException: says what, not where
+    if rid:
+        extra['requestId'] = rid
+    return error(500, 'Internal error. The details are in the service log'
+                      + (' under this requestId.' if rid else '.'), **extra)
 
 
 def base_url(event):
@@ -292,7 +335,5 @@ def _run(event, service, routes, index=None):
         return fn(req)
     except ApiError as e:
         return error(e.status, e.message, **e.extra)
-    except Exception as e:     # noqa: BLE001 - last-resort 500 with a message
-        import traceback
-        traceback.print_exc()
-        return error(500, f'{type(e).__name__}: {e}')
+    except Exception as e:     # noqa: BLE001 - last-resort 500, details only in the log
+        return internal_error(event, e)

@@ -147,6 +147,11 @@ Read-only nouns (`codes`, `regions`, `stats`, `series`, `keys`, `export`,
   with extra fields when they help (`hint`, `allowed`, `received`). The only
   exception is an error raised by API Gateway itself before the request reaches
   a service (throttling 429, 504 timeout): `{"error": "...", "gatewayError": "THROTTLED"}`.
+* An unexpected fault is a 500 carrying only `errorType`, the AWS error `code`
+  when there is one, and `requestId`; the exception itself goes to the log
+  (search CloudWatch for `INTERNAL_ERROR requestId=<id>`). Every error message
+  has AWS ARNs and account ids replaced with `<aws-resource>` / `<account>`;
+  fields that echo the caller's input (`received`) are left as sent.
 * `Cache-Control: no-store` on everything except discovery documents.
 * Every response carries `X-Build: <build>` — the deployment that produced it
   (`yyyymmdd.hhmm` UTC deploy time, or `dev`). All functions of a deployment

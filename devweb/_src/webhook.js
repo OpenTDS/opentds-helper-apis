@@ -1,7 +1,7 @@
 // ============================================================================
 // webhook - receive with every method, chosen statuses (incl. no-body ones),
 // headers, query, JSON, text and binary bodies; list (since, limit, waiting);
-// clear.
+// pop (oldest first, each once) and reset (rewind, since); clear.
 // ============================================================================
 
 load.initialize(async function () { startScript(); });
@@ -12,7 +12,7 @@ function receive(tx, key, o, expect, check) {
 }
 
 load.action('webhook', async function () {
-  call('service_index', { path: '/webhook' }, (r, b) => ['receive', 'list', 'clear'].forEach((a) => ok(b.actions.includes(a), a)));
+  call('service_index', { path: '/webhook' }, (r, b) => ['receive', 'list', 'pop', 'reset', 'clear'].forEach((a) => ok(b.actions.includes(a), a)));
   const key = uid('wh');
   const t0 = nowSec() - 1;
   call('list_empty', { path: '/webhook/list', query: { key } }, (r, b) => eq([b.key, b.count, b.events], [key, 0, []], 'nothing captured'));
@@ -71,6 +71,21 @@ load.action('webhook', async function () {
 
   call('receive_missing_key_400', { path: '/webhook/receive', method: 'POST', body: 'x', expect: 400 }, (r) => isError(r, 400, 'key'));
   call('receive_bad_status_400', { path: '/webhook/receive', query: { key, status: 'abc' }, expect: 400 }, (r) => isError(r, 400));
+  // pop: every event once, in the order received. wait covers the settle window
+  // for the late event captured above.
+  call('pop_reset', { path: '/webhook/reset', query: { key } }, (r, b) => eq([b.reset, b.remaining], [true, 11], 'rewound'));
+  const popped = [];
+  for (let i = 0; i < 11; i++) {
+    call('pop_next', { path: '/webhook/pop', query: { key, wait: 5 } }, (r, b) => {
+      eq([b.exhausted, b.remaining], [false, 10 - i], 'an event'); isStr(b.seq, 'seq'); popped.push(b.seq);
+    });
+  }
+  call('pop_exhausted', { path: '/webhook/pop', query: { key } }, (r, b) => {
+    eq([b.exhausted, b.body, b.comment], [true, null, 'no more events'], 'drained');
+    eq(popped, [...popped].sort(), 'oldest first'); eq(new Set(popped).size, 11, 'each once');
+  });
+  call('pop_reset_since_future', { path: '/webhook/reset', query: { key, since: nowSec() + 60 } }, (r, b) => eq(b.remaining, 0, 'nothing after since'));
+
   call('clear', { path: '/webhook/clear', query: { key } }, (r, b) => eq([b.key, b.deleted], [key, 11], 'deleted all'));
   call('list_after_clear', { path: '/webhook/list', query: { key } }, (r, b) => eq(b.count, 0, 'empty'));
 });

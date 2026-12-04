@@ -258,10 +258,12 @@ footer { border-top: 1px solid var(--line); padding: 26px 0 40px; color: var(--m
       </div>
       <div class="card">
         <h3><code>webhook</code></h3>
-        <p class="muted">Capture inbound webhooks from a system under test and read them back.</p>
+        <p class="muted">Capture inbound webhooks from a system under test and read them back: all at once (list, newest first) or one at a time in arrival order (pop).</p>
         <ul>
           <li><code>receive</code><span>Capture an inbound webhook (any method)</span></li>
           <li><code>list</code><span>List captured webhooks for a key (newest first)</span></li>
+          <li><code>pop</code><span>Take the next captured webhook for a key (oldest first)</span></li>
+          <li><code>reset</code><span>Rewind webhook/pop for a key, keeping the events</span></li>
           <li><code>clear</code><span>Delete all captured webhooks for a key</span></li>
         </ul>
       </div>
@@ -703,6 +705,8 @@ footer { border-top: 1px solid var(--line); padding: 26px 0 40px; color: var(--m
           ['Send one (simulating the system under test)', 'Any method works; the query and headers are captured.', 'webhook/receive', function () { return { key: S.key, event: 'order.paid', orderId: 'SO-' + S.code6 }; }],
           ['Receive, but answer 503', 'To test the sender’s retry logic.', 'webhook/receive', function () { return { key: S.key, event: 'order.paid', status: 503 }; }],
           ['List everything received', 'Newest first.', 'webhook/list', function () { return { key: S.key }; }],
+          ['Take the next one, oldest first', 'Each event once, in the order received. Loop until exhausted:true.', 'webhook/pop', function () { return { key: S.key, wait: 20 }; }],
+          ['Rewind pop to the first event', 'Nothing is deleted.', 'webhook/reset', function () { return { key: S.key }; }],
           ['Clear', '', 'webhook/clear', function () { return { key: S.key }; }]
         ] },
       { id: 'lock', title: 'lock', blurb: 'Stop two scripts using the same account at once. Open "Acquire" twice: the second says locked:false until the first is released or 60 s pass.',

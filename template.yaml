@@ -1057,7 +1057,7 @@ Resources:
             Version: '2012-10-17'
             Statement:
               - Effect: Allow
-                Action: [dynamodb:PutItem, dynamodb:Query, dynamodb:DeleteItem, dynamodb:BatchWriteItem]
+                Action: [dynamodb:PutItem, dynamodb:GetItem, dynamodb:UpdateItem, dynamodb:Query, dynamodb:DeleteItem, dynamodb:BatchWriteItem]
                 Resource:
                   - !GetAtt WebhookTable.Arn
 
@@ -1429,7 +1429,7 @@ Resources:
       Handler: webhook.handler
       Code: ./src
       Role: !GetAtt WebhookRole.Arn
-      MemorySize: 256
+      MemorySize: 1024
       Timeout: 29
       TracingConfig:
         Mode: !If [UseTracing, Active, PassThrough]
@@ -1506,7 +1506,7 @@ Resources:
       Handler: recon.handler
       Code: ./src
       Role: !GetAtt ReconRole.Arn
-      MemorySize: 512
+      MemorySize: 1024
       Timeout: 29
       TracingConfig:
         Mode: !If [UseTracing, Active, PassThrough]

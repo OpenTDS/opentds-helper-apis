@@ -143,7 +143,7 @@ Read-only nouns (`codes`, `regions`, `stats`, `series`, `keys`, `export`, `voice
 
 Load-test tools count non-2xx responses as failures, so these common situations return 200:
 
-* An empty queue: `lists/pop` returns `200` with `"exhausted": true` and `"record": null` (`lists/cyclepop` never runs out; it reports `exhausted` only for a key with no records at all); `lists/random` returns `200` with `"empty": true`; `mail/pop` returns `200` with `"exhausted": true` and `"body": null`; `sms/get` returns `200` with `"found": false`.
+* An empty queue: `lists/pop` returns `200` with `"exhausted": true` and `"record": null` (`lists/cyclepop` never runs out; it reports `exhausted` only for a key with no records at all); `lists/random` returns `200` with `"empty": true`; `mail/pop` and `webhook/pop` return `200` with `"exhausted": true` and `"body": null`; `sms/get` returns `200` with `"found": false`.
 * A counter that was never used: `lists/counters/get` returns `200` with `"value": 0` and `"exists": false`.
 * A variable that was never set, read with `wait=` or `equals=`: `lists/vars/get` returns `200` with `"exists": false` and `"value": null` (a plain `vars/get` without them is still a 404).
 * Resetting or clearing an already-empty key: `200` with `"reset": false` / `"cleared": false`.
@@ -179,6 +179,7 @@ Load-test tools count non-2xx responses as failures, so these common situations 
 with extra fields when they help: `hint` (what to do instead), `allowed` (the valid values), `received` (what you sent), `reserved` (names you may not use). Read `hint` and `allowed` first; they usually tell you exactly what to change.
 
 * The one exception is an error raised by the gateway before the request reaches the service (throttling or timeout): `{ "error": "...", "gatewayError": "THROTTLED" }`. Retry after a short pause.
+* A fault inside the service → **500** with `errorType`, often `code` (e.g. `AccessDeniedException`) and `requestId`, and no other detail: `{ "error": "Internal error. The details are in the service log under this requestId.", "status": 500, "errorType": "ClientError", "code": "AccessDeniedException", "requestId": "…" }`. Not something your request can fix; report the `requestId`.
 
 ### 1.11 Limits
 
@@ -210,6 +211,7 @@ Different services put the thing you asked for in different fields. Read these, 
 | `mail/attachments/make` | `ref` (or `key`), `placement`, `bytes`, `seed` | 400 (text that does not fit or cannot be shown) |
 | `sms/get` | `body`, `sender`, `mocked` | `found: false`, `body: null` (200) |
 | `webhook/list` | `events` (array) | `events: []` (200) |
+| `webhook/pop` | the event's fields (`body`, `json`, `headers`, `seq`…), `remaining` | `exhausted: true`, `body: null` (200); `pending: true` when one is arriving |
 | `totp/get` | `code` (string), plus `nextCode`, `previousCode`, `secondsRemaining` | 404 |
 | `qr/get` | `png` / `dataUri` (json) or the image (svg) | — |
 | `perf/stats` | count, mean, `p<nn>` fields | `count: 0` |
@@ -255,6 +257,7 @@ Different services put the thing you asked for in different fields. Read these, 
 | Send a real SMS to a test phone | `sms/send` |
 | Simulate an inbound SMS without a real phone | `sms/mocksend` then `sms/get` |
 | Give my application a URL to call, then see what it sent | `webhook/receive` (the target) then `webhook/list` |
+| Go through captured webhooks one at a time, in the order they arrived (each handed out once, even to parallel scripts) | `webhook/pop` (rewind with `webhook/reset`) — recipe 4.4 |
 | Generate a 2FA / authenticator code | `totp/get` |
 | Generate a QR code image | `qr/get` |
 | Record response times and get percentiles | `perf/add` then `perf/stats` |
@@ -1383,7 +1386,7 @@ Response (200): `sent: true`, `mocked: true`, `code`, `body` and a `getUrl`. The
 
 ### 3.6 `webhook` — capture inbound webhooks
 
-**Concept.** Give your application the `webhook/receive` URL as its callback / notification URL. Whatever it sends is stored under the `key`. Your test then reads the captured events with `webhook/list`.
+**Concept.** Give your application the `webhook/receive` URL as its callback / notification URL. Whatever it sends is stored under the `key`. Your test then reads the captured events either all at once with `webhook/list` (newest first, up to 500), or one at a time in the order they arrived with `webhook/pop` — the same way `mail/pop` reads an inbox.
 
 #### `webhook/receive` (ANY method) — the target your application calls
 
@@ -1407,13 +1410,80 @@ Stores the method, headers, query string and body exactly as received.
 | `key` | * | Namespace |
 | `since` | | Only events received at or after this time: epoch seconds, or epoch **milliseconds** for sub-second precision (any value over 100,000,000,000 is read as milliseconds). With seconds, earlier events in the same second are included; use milliseconds to exclude them |
 | `wait` | | Seconds to wait for at least one new event, 0–20 |
-| `limit` | | Maximum events to return |
+| `limit` | | Maximum events to return, 1–500. Default 50. Larger values are treated as 500 |
 
 ```
 GET {BASE_URL}/webhook/list?key=order-events&since=1760054400&wait=20
 ```
 
-Returns `events`, newest first; each includes `receivedTime`, `receivedTimeMs`, `method`, `headers`, `query` (every parameter except `key` and `status`), `body` (exactly as sent; JSON bodies also parsed into `json`; non-UTF-8 bodies come back as `bodyBase64`) and `sourceIp`. `count`, plus `more: true` when `limit` cut the list short.
+Returns `events`, newest first; each includes `seq`, `receivedTime`, `receivedTimeMs`, `method`, `headers`, `query` (every parameter except `key` and `status`), `body` (exactly as sent; JSON bodies also parsed into `json`; non-UTF-8 bodies come back as `bodyBase64`) and `sourceIp`. `count`, plus `more: true` when `limit` cut the list short.
+
+`list` always returns the **newest** matching events. With `more: true`, the events it left out are the *older* ones — `since=1&limit=500` on a key holding 2,000 events gives the latest 500, not the first 500. To work through every event in the order it arrived, use `webhook/pop`.
+
+#### `webhook/pop` — take the next event, oldest first
+
+| Param | Required | Meaning |
+|---|---|---|
+| `key` | * | Namespace |
+| `wait` | | Seconds to wait for an event, 0–20. Default 0 |
+| `settle` | | Seconds (0–10) an event must have been stored before `pop` hands it out. Default 2. See the note below |
+
+```
+GET {BASE_URL}/webhook/pop?key=order-events&wait=20
+```
+
+Response (200, event available) — the event's own fields, exactly as `webhook/list` returns them, plus `exhausted`, `remaining`, `remainingCapped`, `waitedMs` and `ageSeconds`:
+```json
+{
+  "key": "order-events",
+  "exhausted": false,
+  "remaining": 2,
+  "remainingCapped": false,
+  "waitedMs": 0,
+  "ageSeconds": 41,
+  "seq": "001796311226951-5284212",
+  "receivedTime": 1796311226,
+  "receivedTimeMs": 1796311226951,
+  "method": "POST",
+  "query": {},
+  "headers": { "content-type": "application/json" },
+  "sourceIp": "203.0.113.10",
+  "contentType": "application/json",
+  "bytes": 28,
+  "body": "{\"event\":\"order.paid\",\"n\":1}",
+  "json": { "event": "order.paid", "n": 1 }
+}
+```
+
+Response (200, nothing to hand out — this is NOT an error):
+```json
+{
+  "key": "order-events",
+  "exhausted": true,
+  "body": null,
+  "remaining": 0,
+  "waitedMs": 20004,
+  "comment": "no more events"
+}
+```
+
+Notes: like `mail/pop`, each event is handed out **once per key**, in the order received (by `seq`), however many scripts call `pop` at the same time. The events are not deleted — `webhook/list` still shows them and `webhook/reset` rewinds. Loop until `exhausted` is true to step through every event. `remaining` is how many more pops will succeed now, counted up to 100 (`remainingCapped: true` means more than 100).
+
+An event is only handed out once it is `settle` seconds old. A captured request's place in the order is fixed when it arrives, a moment before it is stored; under concurrent load, a request still being stored could otherwise be overtaken by a later one and skipped. A younger event gives `exhausted: true` with `pending: true` — it has **not** been consumed; call again with `wait`. With `wait`, the delay is at most `settle` seconds. Use `settle=0` only when one sender sends one request at a time.
+
+#### `webhook/reset` — rewind `pop`, keep the events
+
+| Param | Required | Meaning |
+|---|---|---|
+| `key` | * | Namespace |
+| `since` | | Start at the first event received at or after this time (epoch seconds or milliseconds). Omit to start at the oldest event |
+
+```
+GET {BASE_URL}/webhook/reset?key=order-events
+GET {BASE_URL}/webhook/reset?key=order-events&since=1760054400
+```
+
+Returns `reset: true` and `remaining` (events `pop` will hand out from the new position, up to 100). `since` lets one run step through only its own events in a key shared with earlier runs, without clearing them. It works before any event has arrived.
 
 #### `webhook/clear` — delete captured events
 
@@ -1424,6 +1494,8 @@ Returns `events`, newest first; each includes `receivedTime`, `receivedTimeMs`, 
 ```
 GET {BASE_URL}/webhook/clear?key=order-events
 ```
+
+Deletes every event for the key and the `pop` pointer.
 
 ---
 
@@ -2266,6 +2338,18 @@ With no handset (simulated):
 6. Assert on the captured body
 ```
 
+When the app sends several webhooks and the test must check each one in the order it arrived:
+
+```
+1. Configure your app's callback URL: {BASE_URL}/webhook/receive?key=run42
+2. GET /v1/webhook/reset?key=run42&since=<now>     (or webhook/clear for a fresh key)
+3. Trigger the events in your app
+4. Loop: GET /v1/webhook/pop?key=run42&wait=20
+     exhausted false → assert on this event (json / body / headers), then pop again
+     exhausted true  → stop when all expected events were seen; otherwise pop again
+                       (pending: true means one is arriving and was NOT consumed)
+```
+
 ### 4.5 Log in with two-factor authentication
 
 ```
@@ -2730,6 +2814,7 @@ A system sends each participant a text that shows only the last 4 digits of thei
 | 400 from `perf/assert` naming a check | Unknown statistic or operator (e.g. `avglt`, `p95lte`) | Use `mean`, and `lt`/`le`/`gt`/`ge`/`eq` |
 | 429 with `gatewayError: THROTTLED` | Too many requests | Back off and retry |
 | 504 / timeout | Gateway 29 s limit | Keep `wait` ≤ 20 (≤ 25 for import) |
+| 500 `Internal error` with a `requestId` | A fault in the service (its `code` says what kind) | Not fixable from the request; report the `requestId` to the operator |
 | 200 but `exhausted: true` (or `empty: true` from `random`, `found: false` from `sms/get`) | Queue/inbox empty or fully consumed | Push/receive more, or `reset`; for reusable data use `cyclepop` (recipe 4.14) |
 | Two scripts end up on the same record with `cyclepop` | The pool is smaller than the number of records in use at once | Push more records (takes effect immediately) or add the lock guard — recipe 4.14 |
 | `pop` says `exhausted` on a key that has records | `cyclepop` has been used on the same key (shared pointer) | Use one or the other on a key; `lists/reset` to start again |
@@ -2749,6 +2834,8 @@ A system sends each participant a text that shows only the last 4 digits of thei
 | Saved PDF downloads as a nameless binary / `view=true` saves instead of opening | Saved without `filename` | Save again with `filename=<name>.pdf` |
 | `compare` says `same: true` but `sameBytes: false` | The PDF was generated again (new creation date / IDs) | Normal: same content. Assert `sameBytes` only if it must be the very same file |
 | `mail/pop` returns the same message twice | The second one has `repeat: true` (grace re-offer) | Ignore `repeat: true`, or pass `grace=0` |
+| `webhook/list` with `since=1` and a big `limit` misses the first events | `list` returns at most 500, and always the newest | Use `webhook/pop` to step through every event oldest first |
+| `webhook/pop` says `exhausted: true`, `pending: true` | An event arrived less than `settle` seconds ago | Call again with `wait=20`; nothing was consumed |
 
 ---
 

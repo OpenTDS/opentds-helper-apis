@@ -51,7 +51,7 @@ first record on each side keeps its fields; they are shown in every group.
 
 ## Lambda function — ReconFunction, `recon.handler`
 
-* python3.12, MemorySize 512, Timeout 29. `/recon` and `/recon/{proxy+}` (ANY), AWS_PROXY.
+* python3.12, MemorySize 1024, Timeout 29. `/recon` and `/recon/{proxy+}` (ANY), AWS_PROXY.
 * Environment: `RECON_TABLE`, `PERF_TABLE` (for `perfkey=`; without it `perfkey` is a 400),
   `BASE_URL`, the three `BUILD_*` variables.
 * IAM (ReconRole): on the recon table and `…/index/*` — `GetItem, BatchGetItem, PutItem,

@@ -69,8 +69,40 @@ function raw(status, body, contentType, headers = {}) {
   };
 }
 
+// AWS error messages name the account, roles, functions and tables
+// ("User: arn:aws:sts::123456789012:assumed-role/..."). Scrub them from every
+// error we return. 'received' and the like echo the caller's own input: left alone.
+const ARN_RE = /arn:aws[a-z-]*:[A-Za-z0-9-]*:[A-Za-z0-9-]*:(\d{12})?:[^\s"',;)]*/g;
+const ACCOUNT_RE = /(?<!\d)\d{12}(?!\d)/g;
+const SCRUB_KEYS = new Set(['error', 'detail', 'hint', 'message']);
+
+function scrub(text) {
+  if (typeof text !== 'string') return text;
+  return text.replace(ARN_RE, '<aws-resource>').replace(ACCOUNT_RE, '<account>');
+}
+
+function scrubValue(v) {
+  if (typeof v === 'string') return scrub(v);
+  if (Array.isArray(v)) return v.map(scrubValue);
+  if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, scrubValue(x)]));
+  return v;
+}
+
 function error(status, message, extra = {}) {
-  return respond(status, { error: message, status, ...extra });
+  const body = { error: scrub(message), status };
+  for (const [k, v] of Object.entries(extra || {})) body[k] = SCRUB_KEYS.has(k) ? scrubValue(v) : v;
+  return respond(status, body);
+}
+
+// The last-resort 500: full details to the log, none to the caller.
+function internalError(event, e) {
+  const rid = (event && event.requestContext && event.requestContext.requestId) || '';
+  console.error(`INTERNAL_ERROR requestId=${rid}`, e);
+  const extra = { errorType: (e && e.name) || 'Error' };
+  const code = e && (e.Code || e.code || (e.$metadata && e.name));
+  if (code && typeof code === 'string') extra.code = code;
+  if (rid) extra.requestId = rid;
+  return error(500, 'Internal error. The details are in the service log' + (rid ? ' under this requestId.' : '.'), extra);
 }
 
 // Request wrapper: lower-cased parameter names, typed accessors.
@@ -175,8 +207,7 @@ async function runRoute(event, service, routes, index = {}) {
     return await fn(req);
   } catch (e) {
     if (e instanceof ApiError) return error(e.status, e.message, e.extra);
-    console.error(e);
-    return error(500, `${e && e.name ? e.name : 'Error'}: ${(e && e.message) || e}`);
+    return internalError(event, e);
   }
 }
 
@@ -190,5 +221,6 @@ function baseUrl(event) {
 const nowSeconds = () => Math.floor(Date.now() / 1000);
 
 module.exports = {
+  scrub,
   KEY_RE, KEY_RULE, ApiError, Req, respond, raw, error, run, baseUrl, nowSeconds, buildInfo,
 };

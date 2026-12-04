@@ -806,7 +806,7 @@ async function runImport(ev) {
     st = {
       ...st, state: 'failed', phase: 'failed', finishedTime: nowSeconds(),
       durationMs: Date.now() - t0,
-      error: e instanceof ImportError ? e.message : `Internal error: ${e.message || e}`,
+      error: e instanceof ImportError ? e.message : 'Internal error. The details are in the service log.',
       message: 'Nothing was changed: the key still holds whatever it held before this import.',
     };
     await writeStatus(st).catch(() => {});

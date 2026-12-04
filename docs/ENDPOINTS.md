@@ -76,7 +76,9 @@ the pre-v1 names, for anyone porting a script.
 | v1 | Params | Old |
 |---|---|---|
 | `webhook/receive` (any method) | `key`*, `status` (HTTP status to answer with, default 200) | `POST /webhook/webhook` |
-| `webhook/list` | `key`*, `since`, `wait` (0–20), `limit` | `/webhook/list` |
+| `webhook/list` | `key`*, `since`, `wait` (0–20), `limit` (1–500, default 50; newest first) | `/webhook/list` |
+| `webhook/pop` | `key`*, `wait` (0–20), `settle` (0–10, default 2) — next event, oldest first, once per key | (new) |
+| `webhook/reset` | `key`*, `since` — rewind `pop`, keep the events | (new) |
 | `webhook/clear` | `key`* | `/webhook/clear` |
 
 ## totp — RFC 6238 codes
