@@ -60,7 +60,7 @@ MAIL_WAIT_S = 15            # how long the mail probe waits for its message to a
 RESULT_TTL_S = 7 * 86400
 
 # The services the API exposes.
-SERVICES = ['lists', 'names', 'lock', 'mail', 'sms', 'webhook', 'totp', 'qr', 'perf',
+SERVICES = ['lists', 'names', 'lock', 'mail', 'sms', 'webhook', 'totp', 'passkey', 'qr', 'perf',
             'recon', 'voice', 'health', 'trace']
 CORE = ('lists', 'lock', 'webhook')
 
@@ -285,6 +285,38 @@ def probe_totp(c):
     return {'checked': 'RFC 6238 test vectors'}
 
 
+def probe_passkey(c):
+    """Register a passkey for localhost (always on the allow-list), sign in with it, and
+    check the signature here against the public key registration returned."""
+    from passkey_crypto import b64url, b64url_decode, es256_verify
+    k = c.ns + '.passkey'
+    c.call('passkey/clear', {'key': k})
+    reg = c.call('passkey/register', {'key': k, 'user': 'probe', 'rpid': 'localhost', 'alg': 'es256',
+                                      'synced': 'false', 'challenge': b64url(secrets.token_bytes(16))})
+    pub = b64url_decode((reg.get('credential') or {}).get('response', {}).get('publicKey') or '')
+    expect(reg.get('saved') is True and pub, 'passkey/register did not keep a credential',
+           received=reg.get('credentialId'))
+    challenge = secrets.token_bytes(16)
+    b = c.call('passkey/sign', {'key': k, 'rpid': 'localhost', 'challenge': b64url(challenge)})
+    r = (b.get('credential') or {}).get('response') or {}
+    try:
+        auth = b64url_decode(r['authenticatorData'])
+        cdj = b64url_decode(r['clientDataJSON'])
+        sig = b64url_decode(r['signature'])
+        client = json.loads(cdj)
+    except (KeyError, ValueError) as e:
+        raise Fail('passkey/sign returned a malformed credential', error=str(e))
+    expect(auth[:32] == hashlib.sha256(b'localhost').digest(), 'passkey/sign signed for the wrong rpId')
+    expect(client.get('challenge') == b64url(challenge) and client.get('type') == 'webauthn.get',
+           'passkey/sign put the wrong challenge or type in clientDataJSON', received=client)
+    expect(int.from_bytes(auth[33:37], 'big') == 1 == b.get('signCount'),
+           'passkey/sign did not advance the counter', received=b.get('signCount'))
+    expect(es256_verify(pub, sig, auth + hashlib.sha256(cdj).digest()),
+           'the passkey/sign signature does not verify against the registered public key')
+    c.call('passkey/clear', {'key': k})
+    return {'checked': 'register, sign, signature verified (ES256), counter, clear'}
+
+
 def probe_webhook(c):
     k = c.ns + '.webhook'
     c.call('webhook/clear', {'key': k})
@@ -434,7 +466,8 @@ def _listen(c, ref):
 
 
 PROBES = {'lists': probe_lists, 'names': probe_names, 'lock': probe_lock, 'mail': probe_mail,
-          'sms': probe_sms, 'webhook': probe_webhook, 'totp': probe_totp, 'qr': probe_qr,
+          'sms': probe_sms, 'webhook': probe_webhook, 'totp': probe_totp,
+          'passkey': probe_passkey, 'qr': probe_qr,
           'perf': probe_perf, 'recon': probe_recon, 'voice': probe_voice}
 
 

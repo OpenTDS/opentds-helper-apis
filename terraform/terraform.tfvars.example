@@ -28,6 +28,10 @@ domain     = "example.com"
 # throttle_burst_limit   = 1000
 # webhook_retention_days = 30
 
+# ---- Passkeys (passkey/register, passkey/sign act as an authenticator for these sites only)
+# passkey_rp_ids         = ["testthis.now"]   # each covers its subdomains; localhost always allowed
+# passkey_retention_days = 30
+
 # ---- SMS
 # sms_device_keys           = []      # empty: use the generated key (terraform output -raw sms_device_key)
 # generate_sms_device_key   = true

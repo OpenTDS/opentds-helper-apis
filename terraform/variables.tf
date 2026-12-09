@@ -169,6 +169,29 @@ variable "webhook_retention_days" {
   }
 }
 
+# ------------------------------------------------------------------ passkeys
+variable "passkey_rp_ids" {
+  description = "Relying-party ids (domains) passkey/register and passkey/sign act as an authenticator for, e.g. [\"testthis.now\"]. Each also covers its subdomains; localhost is always allowed. The rpId is inside every signature, so the output is useless to any site not listed. The endpoint is public: list only applications you test."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for d in var.passkey_rp_ids : can(regex("^[a-z0-9.*-]+$", d))])
+    error_message = "passkey_rp_ids must be lower-case domain names."
+  }
+}
+
+variable "passkey_retention_days" {
+  description = "Days a passkey is kept after it was last used (DynamoDB TTL)."
+  type        = number
+  default     = 30
+
+  validation {
+    condition     = var.passkey_retention_days >= 1
+    error_message = "passkey_retention_days must be at least 1."
+  }
+}
+
 # ------------------------------------------------------------------ text messages (SMS)
 variable "sms_device_keys" {
   description = <<-EOT

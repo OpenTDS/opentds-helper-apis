@@ -12,8 +12,8 @@ https://api.<domain>/v1/<service>/<resource>/<action>
 
 * Everything is lower case. Path segments are single words — no hyphens,
   underscores or camelCase.
-* Services: `lists`, `names`, `lock`, `mail`, `sms`, `webhook`, `totp`, `qr`, `perf`, `recon`,
-  `voice`, `health`, `trace`.
+* Services: `lists`, `names`, `lock`, `mail`, `sms`, `webhook`, `totp`, `passkey`, `qr`, `perf`,
+  `recon`, `voice`, `health`, `trace`.
 * `GET /v1` returns an index of services; `GET /v1/<service>` returns that
   service's actions. An unknown action is a 404 whose body lists the valid ones.
 * The version lives in the path. A future v2 is a separate API with its own
@@ -24,11 +24,13 @@ https://api.<domain>/v1/<service>/<resource>/<action>
 * **Every endpoint answers GET.** An LLM can call the whole API with nothing
   but URLs.
 * Endpoints that take a request body (`lists/import`, `mail/send`,
-  `mail/attachments/save`, `recon/expect`, `recon/confirm`, `voice/say`,
+  `mail/attachments/save`, `passkey/register`, `passkey/sign`, `recon/expect`, `recon/confirm`, `voice/say`,
   `voice/save`, `voice/listen`, `voice/find`, `voice/compare`) also accept POST; the query-string parameters
   are the same. (`voice/say` also takes them as fields of a JSON body, where it
   adds `segments` and `pronounce`; the listening endpoints take the audio as the
-  body, or as `audio` / `chunks` in a JSON body beside the parameters.)
+  body, or as `audio` / `chunks` in a JSON body beside the parameters. The passkey
+  endpoints take the application's WebAuthn options JSON as the body, or base64 in
+  `options64` on a GET.)
 * `webhook/receive` accepts any method, because it is the target a system
   under test calls.
 * Other endpoints ignore the method, so a POST with query parameters behaves
@@ -36,6 +38,8 @@ https://api.<domain>/v1/<service>/<resource>/<action>
 * No authentication for callers. CORS is open (`Access-Control-Allow-Origin: *`). The one
   exception is `sms/receive`, which only capture handsets call: it requires the
   `X-Device-Key` header, so stored real texts are known to come from configured devices.
+  `passkey` is open too, but signs only for the relying parties (domains) the deployment
+  lists (`PasskeyRpIds`, plus `localhost`); any other is a 403.
 
 ## 3. Query parameters
 
@@ -57,7 +61,7 @@ https://api.<domain>/v1/<service>/<resource>/<action>
 | `key` | Caller-chosen namespace or item key. 1–128 characters: letters, digits and `. _ - : @ + =`, starting with a letter, digit or `+`. Case-sensitive. (`+` must be sent as `%2B` — a bare `+` in a query string arrives as a space.) |
 | `address` | An email address (the mail catcher's namespace). Case-insensitive. |
 | `name` | A named item within a key (a variable, a counter). |
-| `user` | A user within a key (TOTP). |
+| `user` | A user within a key (`totp`, `passkey`). |
 | `ref` | A handle the API issued and you pass back: an import, a temporary attachment (received, or made without a `key`), a lock, a generated utterance (`v...`), a listening (`h...`), a trace (`1-...`). Where two kinds of ref share an endpoint the first letter says which. |
 | `value` | The value being stored (`recon`: the value being reconciled, matched on both sides). |
 | `text` / `text64` | Literal text (QR payload, search term, words to speak, words expected to be heard). |
@@ -89,6 +93,7 @@ The same verb means the same thing in every service.
 | `delete` | Delete one item. |
 | `acquire` / `release` | Take / give back a lock. |
 | `send` / `receive` | Outbound / inbound message. |
+| `register` / `sign` | Act as an authenticator: create a passkey / sign in with one (`passkey`). Each answers a challenge the application under test issued. |
 | `save` | Store a file. |
 | `make` | Generate a file and store it (`mail/attachments/make`: a PDF). The same parameters and `seed` make the same bytes. |
 | `say` | Turn text into spoken audio. The same request always returns the same stored audio. |
@@ -116,7 +121,11 @@ Read-only nouns (`codes`, `regions`, `stats`, `series`, `keys`, `export`,
   `exhausted: true` and a null item, so load-test tools do not count it as a
   failed request.
 * A named thing that does not exist (`vars/get`, `totp/get`,
-  `mail/attachments/get`, `recon/get` with `value=`) is a 404.
+  `mail/attachments/get`, `recon/get` with `value=`, `passkey/get`) is a 404.
+* An ambiguity the service will not guess at is a 409 that lists the choices:
+  `passkey/sign` when several passkeys fit (`candidates`). `passkey/register`
+  is a 409 when the options exclude a passkey the key holds, as an
+  authenticator would refuse, or when the key holds 100 passkeys.
 * A password-protected PDF opened without the right `password` is a 422
   (`passwordRequired` / `passwordIncorrect`).
 * Contention is not an error: `lock/acquire` returns 200 with

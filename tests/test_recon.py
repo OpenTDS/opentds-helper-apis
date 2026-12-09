@@ -150,18 +150,18 @@ def test_repeats_are_never_collapsed():
 
 
 def test_suffix_matches_full_values_with_masked_ones():
-    post('expect', 'sfx', ['609841262', '609921262', '609850661'], suffix=4)
+    post('expect', 'sfx', ['209841262', '209921262', '209850661'], suffix=4)
     b = ok('confirm', {'key': 'sfx', 'value': 'xxxxx1262'})
     assert b['match'] == '1262' and b['status'] == 'short' and b['suffix'] == 4
-    b = ok('get', {'key': 'sfx', 'value': '609921262'})          # any value with that suffix
+    b = ok('get', {'key': 'sfx', 'value': '209921262'})          # any value with that suffix
     g = b['group']
     assert b['match'] == '1262' and g['shortBy'] == 1
-    assert g['candidates'] == ['609841262', '609921262'] and g['confirmedValues'] == ['xxxxx1262']
+    assert g['candidates'] == ['209841262', '209921262'] and g['confirmedValues'] == ['xxxxx1262']
     ok('confirm', {'key': 'sfx', 'value': '1262'})               # a bare suffix works too
     g = ok('get', {'key': 'sfx', 'value': '1262'})['group']
     assert g['status'] == 'reconciledByCount' and g['confirmedValues'] == ['1262', 'xxxxx1262']
     short = groups('sfx', 'short')
-    assert list(short) == ['0661'] and short['0661']['candidates'] == ['609850661']
+    assert list(short) == ['0661'] and short['0661']['candidates'] == ['209850661']
 
 
 def test_suffix_is_fixed_by_the_first_write():

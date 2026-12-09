@@ -3,8 +3,8 @@
  "$self": "{BASE_URL}/openapi.json",
  "info": {
   "title": "Test Helper API",
-  "version": "1.3.0",
-  "description": "Helper endpoints for end-to-end and load test automation: shared test-data lists, regional names, locks, an email catcher and sender with attachment search, a webhook catcher, TOTP codes, QR codes, performance statistics, reconciliation of submitted against processed records and spoken utterances for voice interfaces, plus build information and an end-to-end self-test of the deployment (health). Every response carries an X-Build header naming the deployment that produced it. Every action answers GET; parameter names are case-insensitive; no authentication (except the SMS capture app's device key). An LLM-oriented guide is at {BASE_URL}/llms.txt. Import this document into Postman (Import > Link) to generate a collection. The same API in OpenAPI 3.0.3, for tools that do not read 3.2 yet: {BASE_URL}/openapi-3.0.json."
+  "version": "1.4.0",
+  "description": "Helper endpoints for end-to-end and load test automation: shared test-data lists, regional names, locks, an email catcher and sender with attachment search, a webhook catcher, TOTP codes, a passkey (WebAuthn) authenticator, QR codes, performance statistics, reconciliation of submitted against processed records and spoken utterances for voice interfaces, plus build information and an end-to-end self-test of the deployment (health). Every response carries an X-Build header naming the deployment that produced it. Every action answers GET; parameter names are case-insensitive; no authentication (except the SMS capture app's device key). An LLM-oriented guide is at {BASE_URL}/llms.txt. Import this document into Postman (Import > Link) to generate a collection. The same API in OpenAPI 3.0.3, for tools that do not read 3.2 yet: {BASE_URL}/openapi-3.0.json."
  },
  "servers": [
   {
@@ -39,6 +39,11 @@
    "name": "totp",
    "description": "TOTP secret store and RFC 6238 code generation for MFA-protected test accounts.",
    "summary": "TOTP"
+  },
+  {
+   "name": "passkey",
+   "description": "A software authenticator: create passkeys and sign in with them from scripts (WebAuthn registration and authentication), with negative tests, for the relying parties on this deployment's allow-list.",
+   "summary": "Passkeys"
   },
   {
    "name": "webhook",
@@ -7999,6 +8004,2138 @@
     }
    }
   },
+  "/passkey": {
+   "get": {
+    "tags": [
+     "passkey"
+    ],
+    "operationId": "passkeyIndex",
+    "summary": "Actions of passkey",
+    "description": "The service description and its action names.",
+    "responses": {
+     "200": {
+      "description": "Service index",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ServiceIndex"
+        }
+       }
+      }
+     },
+     "default": {
+      "$ref": "#/components/responses/Error"
+     }
+    }
+   }
+  },
+  "/passkey/register": {
+   "get": {
+    "tags": [
+     "passkey"
+    ],
+    "operationId": "passkeyRegister",
+    "summary": "Create a passkey: answer a registration challenge",
+    "description": "Acts as the authenticator in a passkey registration. Pass the PublicKeyCredentialCreationOptions the application returned (options64=, or POST the JSON); get back a credential to post to the application's \"finish registration\" step. A new key pair is made and kept under key (30 days after its last use) for passkey/sign. Attestation is \"none\". Only relying parties on this deployment's allow-list are signed for (403 otherwise). 409 when the options' excludeCredentials name a passkey this key already holds (a real authenticator refuses too), or when the key already holds 100 passkeys. format=credential returns only the credential.",
+    "parameters": [
+     {
+      "name": "key",
+      "in": "query",
+      "required": true,
+      "description": "Namespace that holds the passkeys, usually one per test run or per virtual-user pool. 1-128 characters: letters, digits and . _ - : @ + =, starting with a letter, digit or +. Case-sensitive. Anyone who knows the key can sign in with its passkeys: use a random one.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "run-7Q2K9ZX4M1"
+     },
+     {
+      "name": "options64",
+      "in": "query",
+      "required": false,
+      "description": "The creation options the application under test returned from its \"begin\" step, as JSON in base64 (standard or URL-safe). The bare options object, or wrapped as {\"publicKey\": {...}}. Binary members (challenge, user.id, credential ids) are base64url strings, as the WebAuthn JSON form and every common server library write them. With POST, send the JSON as the body instead.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "eyJjaGFsbGVuZ2UiOiJBQUFBIn0"
+     },
+     {
+      "name": "rpid",
+      "in": "query",
+      "required": false,
+      "description": "Relying-party id (a domain). Default: rp.id (registration) or rpId (sign-in) from the options, else the host of origin. Must be on this deployment's allow-list (GET /v1/passkey lists it; each entry covers its subdomains; localhost always): any other is a 403.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "testthis.now"
+     },
+     {
+      "name": "origin",
+      "in": "query",
+      "required": false,
+      "description": "The origin the browser would report in clientDataJSON: scheme://host[:port]. Default https://<rpId> (http://localhost for localhost). Set it to the page the application serves its sign-in from, e.g. https://medicalcentre.testthis.now, or to a wrong one for a negative test.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "https://testthis.now"
+     },
+     {
+      "name": "challenge",
+      "in": "query",
+      "required": false,
+      "description": "The challenge (base64url). Default: the challenge in the options. Needed only without options.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "kQ3n0x5gZbKkF0mSx2a4Rw"
+     },
+     {
+      "name": "user",
+      "in": "query",
+      "required": false,
+      "description": "User name to file the passkey under. Default: user.name from the options. Required without options.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "ann@example.com"
+     },
+     {
+      "name": "userid",
+      "in": "query",
+      "required": false,
+      "description": "The user handle (user.id), base64url. Default: user.id from the options, else random. Returned as userHandle at every sign-in.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "dWlkLWFubg"
+     },
+     {
+      "name": "alg",
+      "in": "query",
+      "required": false,
+      "description": "Key algorithm: es256 (P-256, COSE -7), eddsa (Ed25519, -8) or rs256 (RSA 2048, -257). Default: the first of the options' pubKeyCredParams this service supports, else es256. Forcing one the options did not offer adds a warning (the application should refuse it). rs256 takes about a second (a new RSA key).",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "es256",
+        "eddsa",
+        "rs256"
+       ]
+      }
+     },
+     {
+      "name": "uv",
+      "in": "query",
+      "required": false,
+      "description": "Report user verification (the UV flag: biometric or PIN). Default true. false for a negative test against an application that requires it.",
+      "schema": {
+       "type": "boolean",
+       "default": true
+      }
+     },
+     {
+      "name": "synced",
+      "in": "query",
+      "required": false,
+      "description": "true (default): behave like a synced passkey (iCloud Keychain, Google Password Manager): backup-eligible and backed up (BE and BS flags), counter always 0. false: a device-bound passkey (security key, Windows Hello): no backup flags, the counter goes up by one at each sign-in.",
+      "schema": {
+       "type": "boolean",
+       "default": true
+      }
+     },
+     {
+      "name": "discoverable",
+      "in": "query",
+      "required": false,
+      "description": "A discoverable (resident) credential, usable for sign-in without a user name (no allowCredentials). Default true.",
+      "schema": {
+       "type": "boolean",
+       "default": true
+      }
+     },
+     {
+      "name": "corrupt",
+      "in": "query",
+      "required": false,
+      "description": "Negative test: make the result one the application must REJECT, and do not keep it. challenge (wrong challenge), rpid (wrong rpId hash), type (webauthn.get in clientDataJSON), flags (user presence and verification cleared).",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "challenge",
+        "rpid",
+        "type",
+        "flags"
+       ]
+      }
+     },
+     {
+      "name": "format",
+      "in": "query",
+      "required": false,
+      "description": "json (default): the full result, with the credential inside. credential: the body is ONLY the credential object - post it to the application as it is.",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "json",
+        "credential"
+       ],
+       "default": "json"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "anyOf": [
+          {
+           "type": "object",
+           "required": [
+            "key",
+            "user",
+            "userId",
+            "credentialId",
+            "rpId",
+            "origin",
+            "alg",
+            "coseAlg",
+            "uv",
+            "synced",
+            "discoverable",
+            "signCount",
+            "saved",
+            "createdTime",
+            "warnings",
+            "credential"
+           ],
+           "properties": {
+            "key": {
+             "type": "string"
+            },
+            "user": {
+             "type": "string"
+            },
+            "userId": {
+             "type": "string"
+            },
+            "credentialId": {
+             "type": "string"
+            },
+            "rpId": {
+             "type": "string"
+            },
+            "origin": {
+             "type": "string"
+            },
+            "alg": {
+             "type": "string"
+            },
+            "coseAlg": {
+             "type": "integer"
+            },
+            "uv": {
+             "type": "boolean"
+            },
+            "synced": {
+             "type": "boolean"
+            },
+            "discoverable": {
+             "type": "boolean"
+            },
+            "signCount": {
+             "type": "integer"
+            },
+            "saved": {
+             "type": "boolean",
+             "description": "false only with corrupt=: a broken credential is not kept."
+            },
+            "createdTime": {
+             "type": "integer"
+            },
+            "corrupt": {
+             "type": [
+              "string",
+              "null"
+             ]
+            },
+            "warnings": {
+             "type": "array",
+             "items": {
+              "type": "string"
+             },
+             "description": "Things the application should object to (an algorithm it did not offer, a deliberate corruption)."
+            },
+            "credential": {
+             "type": "object",
+             "description": "A RegistrationResponseJSON (WebAuthn Level 3): what navigator.credentials.create() would give the page, in its JSON form. Post it to the application's \"finish registration\" endpoint unchanged.",
+             "required": [
+              "id",
+              "rawId",
+              "type",
+              "response",
+              "clientExtensionResults"
+             ],
+             "properties": {
+              "id": {
+               "type": "string",
+               "description": "Credential id, base64url."
+              },
+              "rawId": {
+               "type": "string",
+               "description": "The same id (base64url)."
+              },
+              "type": {
+               "type": "string",
+               "enum": [
+                "public-key"
+               ]
+              },
+              "authenticatorAttachment": {
+               "type": "string"
+              },
+              "response": {
+               "type": "object",
+               "required": [
+                "clientDataJSON",
+                "attestationObject"
+               ],
+               "properties": {
+                "clientDataJSON": {
+                 "type": "string"
+                },
+                "attestationObject": {
+                 "type": "string",
+                 "description": "CBOR, fmt \"none\"."
+                },
+                "authenticatorData": {
+                 "type": "string"
+                },
+                "transports": {
+                 "type": "array",
+                 "items": {
+                  "type": "string"
+                 }
+                },
+                "publicKeyAlgorithm": {
+                 "type": "integer"
+                },
+                "publicKey": {
+                 "type": "string",
+                 "description": "SubjectPublicKeyInfo, base64url."
+                }
+               }
+              },
+              "clientExtensionResults": {
+               "type": "object"
+              }
+             }
+            }
+           }
+          },
+          {
+           "type": "object",
+           "description": "A RegistrationResponseJSON (WebAuthn Level 3): what navigator.credentials.create() would give the page, in its JSON form. Post it to the application's \"finish registration\" endpoint unchanged.",
+           "required": [
+            "id",
+            "rawId",
+            "type",
+            "response",
+            "clientExtensionResults"
+           ],
+           "properties": {
+            "id": {
+             "type": "string",
+             "description": "Credential id, base64url."
+            },
+            "rawId": {
+             "type": "string",
+             "description": "The same id (base64url)."
+            },
+            "type": {
+             "type": "string",
+             "enum": [
+              "public-key"
+             ]
+            },
+            "authenticatorAttachment": {
+             "type": "string"
+            },
+            "response": {
+             "type": "object",
+             "required": [
+              "clientDataJSON",
+              "attestationObject"
+             ],
+             "properties": {
+              "clientDataJSON": {
+               "type": "string"
+              },
+              "attestationObject": {
+               "type": "string",
+               "description": "CBOR, fmt \"none\"."
+              },
+              "authenticatorData": {
+               "type": "string"
+              },
+              "transports": {
+               "type": "array",
+               "items": {
+                "type": "string"
+               }
+              },
+              "publicKeyAlgorithm": {
+               "type": "integer"
+              },
+              "publicKey": {
+               "type": "string",
+               "description": "SubjectPublicKeyInfo, base64url."
+              }
+             }
+            },
+            "clientExtensionResults": {
+             "type": "object"
+            }
+           }
+          }
+         ]
+        },
+        "example": {
+         "key": "run-7Q2K9ZX4M1",
+         "user": "ann@example.com",
+         "userId": "dWlkLWFubg",
+         "credentialId": "q5Y0mWb9Vj2r8sJX1o4m2A",
+         "rpId": "testthis.now",
+         "origin": "https://testthis.now",
+         "alg": "es256",
+         "coseAlg": -7,
+         "uv": true,
+         "synced": true,
+         "discoverable": true,
+         "signCount": 0,
+         "saved": true,
+         "createdTime": 1765280000,
+         "corrupt": null,
+         "warnings": [],
+         "credential": {
+          "id": "q5Y0mWb9Vj2r8sJX1o4m2A",
+          "rawId": "q5Y0mWb9Vj2r8sJX1o4m2A",
+          "type": "public-key",
+          "authenticatorAttachment": "platform",
+          "response": {
+           "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIiwi...",
+           "attestationObject": "o2NmbXRkbm9uZWdhdHRTdG10oGhhdXRoRGF0YV...",
+           "authenticatorData": "SZYN5YgOjGh0NBcPZHZgW4_krrmihjLHmVzzuoMdl2NdAAAAAA...",
+           "transports": [
+            "hybrid",
+            "internal"
+           ],
+           "publicKeyAlgorithm": -7,
+           "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE..."
+          },
+          "clientExtensionResults": {}
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/Error"
+     },
+     "403": {
+      "$ref": "#/components/responses/Error"
+     },
+     "409": {
+      "$ref": "#/components/responses/Error"
+     },
+     "default": {
+      "$ref": "#/components/responses/Error"
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "passkey"
+    ],
+    "operationId": "passkeyRegisterPost",
+    "summary": "Create a passkey (POST the creation options)",
+    "description": "Acts as the authenticator in a passkey registration. Pass the PublicKeyCredentialCreationOptions the application returned (options64=, or POST the JSON); get back a credential to post to the application's \"finish registration\" step. A new key pair is made and kept under key (30 days after its last use) for passkey/sign. Attestation is \"none\". Only relying parties on this deployment's allow-list are signed for (403 otherwise). 409 when the options' excludeCredentials name a passkey this key already holds (a real authenticator refuses too), or when the key already holds 100 passkeys. format=credential returns only the credential.",
+    "parameters": [
+     {
+      "name": "key",
+      "in": "query",
+      "required": true,
+      "description": "Namespace that holds the passkeys, usually one per test run or per virtual-user pool. 1-128 characters: letters, digits and . _ - : @ + =, starting with a letter, digit or +. Case-sensitive. Anyone who knows the key can sign in with its passkeys: use a random one.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "run-7Q2K9ZX4M1"
+     },
+     {
+      "name": "rpid",
+      "in": "query",
+      "required": false,
+      "description": "Relying-party id (a domain). Default: rp.id (registration) or rpId (sign-in) from the options, else the host of origin. Must be on this deployment's allow-list (GET /v1/passkey lists it; each entry covers its subdomains; localhost always): any other is a 403.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "testthis.now"
+     },
+     {
+      "name": "origin",
+      "in": "query",
+      "required": false,
+      "description": "The origin the browser would report in clientDataJSON: scheme://host[:port]. Default https://<rpId> (http://localhost for localhost). Set it to the page the application serves its sign-in from, e.g. https://medicalcentre.testthis.now, or to a wrong one for a negative test.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "https://testthis.now"
+     },
+     {
+      "name": "challenge",
+      "in": "query",
+      "required": false,
+      "description": "The challenge (base64url). Default: the challenge in the options. Needed only without options.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "kQ3n0x5gZbKkF0mSx2a4Rw"
+     },
+     {
+      "name": "user",
+      "in": "query",
+      "required": false,
+      "description": "User name to file the passkey under. Default: user.name from the options. Required without options.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "ann@example.com"
+     },
+     {
+      "name": "userid",
+      "in": "query",
+      "required": false,
+      "description": "The user handle (user.id), base64url. Default: user.id from the options, else random. Returned as userHandle at every sign-in.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "dWlkLWFubg"
+     },
+     {
+      "name": "alg",
+      "in": "query",
+      "required": false,
+      "description": "Key algorithm: es256 (P-256, COSE -7), eddsa (Ed25519, -8) or rs256 (RSA 2048, -257). Default: the first of the options' pubKeyCredParams this service supports, else es256. Forcing one the options did not offer adds a warning (the application should refuse it). rs256 takes about a second (a new RSA key).",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "es256",
+        "eddsa",
+        "rs256"
+       ]
+      }
+     },
+     {
+      "name": "uv",
+      "in": "query",
+      "required": false,
+      "description": "Report user verification (the UV flag: biometric or PIN). Default true. false for a negative test against an application that requires it.",
+      "schema": {
+       "type": "boolean",
+       "default": true
+      }
+     },
+     {
+      "name": "synced",
+      "in": "query",
+      "required": false,
+      "description": "true (default): behave like a synced passkey (iCloud Keychain, Google Password Manager): backup-eligible and backed up (BE and BS flags), counter always 0. false: a device-bound passkey (security key, Windows Hello): no backup flags, the counter goes up by one at each sign-in.",
+      "schema": {
+       "type": "boolean",
+       "default": true
+      }
+     },
+     {
+      "name": "discoverable",
+      "in": "query",
+      "required": false,
+      "description": "A discoverable (resident) credential, usable for sign-in without a user name (no allowCredentials). Default true.",
+      "schema": {
+       "type": "boolean",
+       "default": true
+      }
+     },
+     {
+      "name": "corrupt",
+      "in": "query",
+      "required": false,
+      "description": "Negative test: make the result one the application must REJECT, and do not keep it. challenge (wrong challenge), rpid (wrong rpId hash), type (webauthn.get in clientDataJSON), flags (user presence and verification cleared).",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "challenge",
+        "rpid",
+        "type",
+        "flags"
+       ]
+      }
+     },
+     {
+      "name": "format",
+      "in": "query",
+      "required": false,
+      "description": "json (default): the full result, with the credential inside. credential: the body is ONLY the credential object - post it to the application as it is.",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "json",
+        "credential"
+       ],
+       "default": "json"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": false,
+     "description": "The creation options JSON, exactly as the application returned it (bare, or wrapped as {\"publicKey\": {...}}). Same as options64 on a GET.",
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "anyOf": [
+          {
+           "type": "object",
+           "required": [
+            "key",
+            "user",
+            "userId",
+            "credentialId",
+            "rpId",
+            "origin",
+            "alg",
+            "coseAlg",
+            "uv",
+            "synced",
+            "discoverable",
+            "signCount",
+            "saved",
+            "createdTime",
+            "warnings",
+            "credential"
+           ],
+           "properties": {
+            "key": {
+             "type": "string"
+            },
+            "user": {
+             "type": "string"
+            },
+            "userId": {
+             "type": "string"
+            },
+            "credentialId": {
+             "type": "string"
+            },
+            "rpId": {
+             "type": "string"
+            },
+            "origin": {
+             "type": "string"
+            },
+            "alg": {
+             "type": "string"
+            },
+            "coseAlg": {
+             "type": "integer"
+            },
+            "uv": {
+             "type": "boolean"
+            },
+            "synced": {
+             "type": "boolean"
+            },
+            "discoverable": {
+             "type": "boolean"
+            },
+            "signCount": {
+             "type": "integer"
+            },
+            "saved": {
+             "type": "boolean",
+             "description": "false only with corrupt=: a broken credential is not kept."
+            },
+            "createdTime": {
+             "type": "integer"
+            },
+            "corrupt": {
+             "type": [
+              "string",
+              "null"
+             ]
+            },
+            "warnings": {
+             "type": "array",
+             "items": {
+              "type": "string"
+             },
+             "description": "Things the application should object to (an algorithm it did not offer, a deliberate corruption)."
+            },
+            "credential": {
+             "type": "object",
+             "description": "A RegistrationResponseJSON (WebAuthn Level 3): what navigator.credentials.create() would give the page, in its JSON form. Post it to the application's \"finish registration\" endpoint unchanged.",
+             "required": [
+              "id",
+              "rawId",
+              "type",
+              "response",
+              "clientExtensionResults"
+             ],
+             "properties": {
+              "id": {
+               "type": "string",
+               "description": "Credential id, base64url."
+              },
+              "rawId": {
+               "type": "string",
+               "description": "The same id (base64url)."
+              },
+              "type": {
+               "type": "string",
+               "enum": [
+                "public-key"
+               ]
+              },
+              "authenticatorAttachment": {
+               "type": "string"
+              },
+              "response": {
+               "type": "object",
+               "required": [
+                "clientDataJSON",
+                "attestationObject"
+               ],
+               "properties": {
+                "clientDataJSON": {
+                 "type": "string"
+                },
+                "attestationObject": {
+                 "type": "string",
+                 "description": "CBOR, fmt \"none\"."
+                },
+                "authenticatorData": {
+                 "type": "string"
+                },
+                "transports": {
+                 "type": "array",
+                 "items": {
+                  "type": "string"
+                 }
+                },
+                "publicKeyAlgorithm": {
+                 "type": "integer"
+                },
+                "publicKey": {
+                 "type": "string",
+                 "description": "SubjectPublicKeyInfo, base64url."
+                }
+               }
+              },
+              "clientExtensionResults": {
+               "type": "object"
+              }
+             }
+            }
+           }
+          },
+          {
+           "type": "object",
+           "description": "A RegistrationResponseJSON (WebAuthn Level 3): what navigator.credentials.create() would give the page, in its JSON form. Post it to the application's \"finish registration\" endpoint unchanged.",
+           "required": [
+            "id",
+            "rawId",
+            "type",
+            "response",
+            "clientExtensionResults"
+           ],
+           "properties": {
+            "id": {
+             "type": "string",
+             "description": "Credential id, base64url."
+            },
+            "rawId": {
+             "type": "string",
+             "description": "The same id (base64url)."
+            },
+            "type": {
+             "type": "string",
+             "enum": [
+              "public-key"
+             ]
+            },
+            "authenticatorAttachment": {
+             "type": "string"
+            },
+            "response": {
+             "type": "object",
+             "required": [
+              "clientDataJSON",
+              "attestationObject"
+             ],
+             "properties": {
+              "clientDataJSON": {
+               "type": "string"
+              },
+              "attestationObject": {
+               "type": "string",
+               "description": "CBOR, fmt \"none\"."
+              },
+              "authenticatorData": {
+               "type": "string"
+              },
+              "transports": {
+               "type": "array",
+               "items": {
+                "type": "string"
+               }
+              },
+              "publicKeyAlgorithm": {
+               "type": "integer"
+              },
+              "publicKey": {
+               "type": "string",
+               "description": "SubjectPublicKeyInfo, base64url."
+              }
+             }
+            },
+            "clientExtensionResults": {
+             "type": "object"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/Error"
+     },
+     "403": {
+      "$ref": "#/components/responses/Error"
+     },
+     "409": {
+      "$ref": "#/components/responses/Error"
+     },
+     "default": {
+      "$ref": "#/components/responses/Error"
+     }
+    }
+   }
+  },
+  "/passkey/sign": {
+   "get": {
+    "tags": [
+     "passkey"
+    ],
+    "operationId": "passkeySign",
+    "summary": "Sign in with a passkey: answer a sign-in challenge",
+    "description": "Acts as the authenticator in a passkey sign-in. Pass the PublicKeyCredentialRequestOptions the application returned (options64=, or POST the JSON); get back an assertion to post to the application's \"finish sign-in\" step. The passkey is chosen as a browser would: from allowCredentials if the options list any, else from the key's discoverable passkeys for the rpId; user= or credentialid= narrows it. 404 when none fits, 409 (with candidates) when several do. format=credential returns only the credential.",
+    "parameters": [
+     {
+      "name": "key",
+      "in": "query",
+      "required": true,
+      "description": "Namespace that holds the passkeys, usually one per test run or per virtual-user pool. 1-128 characters: letters, digits and . _ - : @ + =, starting with a letter, digit or +. Case-sensitive. Anyone who knows the key can sign in with its passkeys: use a random one.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "run-7Q2K9ZX4M1"
+     },
+     {
+      "name": "options64",
+      "in": "query",
+      "required": false,
+      "description": "The request options the application under test returned from its \"begin\" step, as JSON in base64 (standard or URL-safe). The bare options object, or wrapped as {\"publicKey\": {...}}. Binary members (challenge, user.id, credential ids) are base64url strings, as the WebAuthn JSON form and every common server library write them. With POST, send the JSON as the body instead.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "eyJjaGFsbGVuZ2UiOiJBQUFBIn0"
+     },
+     {
+      "name": "rpid",
+      "in": "query",
+      "required": false,
+      "description": "Relying-party id (a domain). Default: rp.id (registration) or rpId (sign-in) from the options, else the host of origin. Must be on this deployment's allow-list (GET /v1/passkey lists it; each entry covers its subdomains; localhost always): any other is a 403.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "testthis.now"
+     },
+     {
+      "name": "origin",
+      "in": "query",
+      "required": false,
+      "description": "The origin the browser would report in clientDataJSON: scheme://host[:port]. Default https://<rpId> (http://localhost for localhost). Set it to the page the application serves its sign-in from, e.g. https://medicalcentre.testthis.now, or to a wrong one for a negative test.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "https://testthis.now"
+     },
+     {
+      "name": "challenge",
+      "in": "query",
+      "required": false,
+      "description": "The challenge (base64url). Default: the challenge in the options. Needed only without options.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "kQ3n0x5gZbKkF0mSx2a4Rw"
+     },
+     {
+      "name": "user",
+      "in": "query",
+      "required": false,
+      "description": "The user name the passkey was registered for. Narrows the choice when several passkeys fit.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "ann@example.com"
+     },
+     {
+      "name": "credentialid",
+      "in": "query",
+      "required": false,
+      "description": "The credential id (base64url), as credentialId in earlier results.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "q5Y0mWb9Vj2r8sJX1o4m2A"
+     },
+     {
+      "name": "uv",
+      "in": "query",
+      "required": false,
+      "description": "Report user verification (the UV flag: biometric or PIN). Default true. false for a negative test against an application that requires it.",
+      "schema": {
+       "type": "boolean",
+       "default": true
+      }
+     },
+     {
+      "name": "counter",
+      "in": "query",
+      "required": false,
+      "description": "Negative test: report this signature counter instead of the next one (0 - 4294967295). A value no higher than the last one simulates a cloned authenticator; the stored counter never goes back.",
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "corrupt",
+      "in": "query",
+      "required": false,
+      "description": "Negative test: make the assertion one the application must REJECT. signature (a byte flipped), challenge, rpid, type (webauthn.create), flags (user presence and verification cleared).",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "signature",
+        "challenge",
+        "rpid",
+        "type",
+        "flags"
+       ]
+      }
+     },
+     {
+      "name": "format",
+      "in": "query",
+      "required": false,
+      "description": "json (default): the full result, with the credential inside. credential: the body is ONLY the credential object - post it to the application as it is.",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "json",
+        "credential"
+       ],
+       "default": "json"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "anyOf": [
+          {
+           "type": "object",
+           "required": [
+            "key",
+            "credentialId",
+            "rpId",
+            "origin",
+            "alg",
+            "coseAlg",
+            "uv",
+            "synced",
+            "signCount",
+            "lastUsedTime",
+            "warnings",
+            "credential"
+           ],
+           "properties": {
+            "key": {
+             "type": "string"
+            },
+            "user": {
+             "type": [
+              "string",
+              "null"
+             ]
+            },
+            "userId": {
+             "type": [
+              "string",
+              "null"
+             ]
+            },
+            "credentialId": {
+             "type": "string"
+            },
+            "rpId": {
+             "type": "string"
+            },
+            "origin": {
+             "type": "string"
+            },
+            "alg": {
+             "type": "string"
+            },
+            "coseAlg": {
+             "type": "integer"
+            },
+            "uv": {
+             "type": "boolean"
+            },
+            "synced": {
+             "type": "boolean"
+            },
+            "signCount": {
+             "type": "integer",
+             "description": "The counter in this assertion (0 for a synced passkey)."
+            },
+            "lastUsedTime": {
+             "type": "integer"
+            },
+            "corrupt": {
+             "type": [
+              "string",
+              "null"
+             ]
+            },
+            "warnings": {
+             "type": "array",
+             "items": {
+              "type": "string"
+             }
+            },
+            "credential": {
+             "type": "object",
+             "description": "An AuthenticationResponseJSON (WebAuthn Level 3): what navigator.credentials.get() would give the page. Post it to the application's \"finish sign-in\" endpoint unchanged.",
+             "required": [
+              "id",
+              "rawId",
+              "type",
+              "response",
+              "clientExtensionResults"
+             ],
+             "properties": {
+              "id": {
+               "type": "string"
+              },
+              "rawId": {
+               "type": "string"
+              },
+              "type": {
+               "type": "string",
+               "enum": [
+                "public-key"
+               ]
+              },
+              "authenticatorAttachment": {
+               "type": "string"
+              },
+              "response": {
+               "type": "object",
+               "required": [
+                "clientDataJSON",
+                "authenticatorData",
+                "signature"
+               ],
+               "properties": {
+                "clientDataJSON": {
+                 "type": "string"
+                },
+                "authenticatorData": {
+                 "type": "string"
+                },
+                "signature": {
+                 "type": "string"
+                },
+                "userHandle": {
+                 "type": [
+                  "string",
+                  "null"
+                 ],
+                 "description": "The user.id given at registration (base64url)."
+                }
+               }
+              },
+              "clientExtensionResults": {
+               "type": "object"
+              }
+             }
+            }
+           }
+          },
+          {
+           "type": "object",
+           "description": "An AuthenticationResponseJSON (WebAuthn Level 3): what navigator.credentials.get() would give the page. Post it to the application's \"finish sign-in\" endpoint unchanged.",
+           "required": [
+            "id",
+            "rawId",
+            "type",
+            "response",
+            "clientExtensionResults"
+           ],
+           "properties": {
+            "id": {
+             "type": "string"
+            },
+            "rawId": {
+             "type": "string"
+            },
+            "type": {
+             "type": "string",
+             "enum": [
+              "public-key"
+             ]
+            },
+            "authenticatorAttachment": {
+             "type": "string"
+            },
+            "response": {
+             "type": "object",
+             "required": [
+              "clientDataJSON",
+              "authenticatorData",
+              "signature"
+             ],
+             "properties": {
+              "clientDataJSON": {
+               "type": "string"
+              },
+              "authenticatorData": {
+               "type": "string"
+              },
+              "signature": {
+               "type": "string"
+              },
+              "userHandle": {
+               "type": [
+                "string",
+                "null"
+               ],
+               "description": "The user.id given at registration (base64url)."
+              }
+             }
+            },
+            "clientExtensionResults": {
+             "type": "object"
+            }
+           }
+          }
+         ]
+        },
+        "example": {
+         "key": "run-7Q2K9ZX4M1",
+         "user": "ann@example.com",
+         "userId": "dWlkLWFubg",
+         "credentialId": "q5Y0mWb9Vj2r8sJX1o4m2A",
+         "rpId": "testthis.now",
+         "origin": "https://testthis.now",
+         "alg": "es256",
+         "coseAlg": -7,
+         "uv": true,
+         "synced": true,
+         "signCount": 0,
+         "lastUsedTime": 1765280060,
+         "corrupt": null,
+         "warnings": [],
+         "credential": {
+          "id": "q5Y0mWb9Vj2r8sJX1o4m2A",
+          "rawId": "q5Y0mWb9Vj2r8sJX1o4m2A",
+          "type": "public-key",
+          "authenticatorAttachment": "platform",
+          "response": {
+           "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0Iiwi...",
+           "authenticatorData": "SZYN5YgOjGh0NBcPZHZgW4_krrmihjLHmVzzuoMdl2MdAAAAAA",
+           "signature": "MEUCIQDx...",
+           "userHandle": "dWlkLWFubg"
+          },
+          "clientExtensionResults": {}
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/Error"
+     },
+     "403": {
+      "$ref": "#/components/responses/Error"
+     },
+     "404": {
+      "$ref": "#/components/responses/Error"
+     },
+     "409": {
+      "$ref": "#/components/responses/Error"
+     },
+     "default": {
+      "$ref": "#/components/responses/Error"
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "passkey"
+    ],
+    "operationId": "passkeySignPost",
+    "summary": "Sign in with a passkey (POST the request options)",
+    "description": "Acts as the authenticator in a passkey sign-in. Pass the PublicKeyCredentialRequestOptions the application returned (options64=, or POST the JSON); get back an assertion to post to the application's \"finish sign-in\" step. The passkey is chosen as a browser would: from allowCredentials if the options list any, else from the key's discoverable passkeys for the rpId; user= or credentialid= narrows it. 404 when none fits, 409 (with candidates) when several do. format=credential returns only the credential.",
+    "parameters": [
+     {
+      "name": "key",
+      "in": "query",
+      "required": true,
+      "description": "Namespace that holds the passkeys, usually one per test run or per virtual-user pool. 1-128 characters: letters, digits and . _ - : @ + =, starting with a letter, digit or +. Case-sensitive. Anyone who knows the key can sign in with its passkeys: use a random one.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "run-7Q2K9ZX4M1"
+     },
+     {
+      "name": "rpid",
+      "in": "query",
+      "required": false,
+      "description": "Relying-party id (a domain). Default: rp.id (registration) or rpId (sign-in) from the options, else the host of origin. Must be on this deployment's allow-list (GET /v1/passkey lists it; each entry covers its subdomains; localhost always): any other is a 403.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "testthis.now"
+     },
+     {
+      "name": "origin",
+      "in": "query",
+      "required": false,
+      "description": "The origin the browser would report in clientDataJSON: scheme://host[:port]. Default https://<rpId> (http://localhost for localhost). Set it to the page the application serves its sign-in from, e.g. https://medicalcentre.testthis.now, or to a wrong one for a negative test.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "https://testthis.now"
+     },
+     {
+      "name": "challenge",
+      "in": "query",
+      "required": false,
+      "description": "The challenge (base64url). Default: the challenge in the options. Needed only without options.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "kQ3n0x5gZbKkF0mSx2a4Rw"
+     },
+     {
+      "name": "user",
+      "in": "query",
+      "required": false,
+      "description": "The user name the passkey was registered for. Narrows the choice when several passkeys fit.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "ann@example.com"
+     },
+     {
+      "name": "credentialid",
+      "in": "query",
+      "required": false,
+      "description": "The credential id (base64url), as credentialId in earlier results.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "q5Y0mWb9Vj2r8sJX1o4m2A"
+     },
+     {
+      "name": "uv",
+      "in": "query",
+      "required": false,
+      "description": "Report user verification (the UV flag: biometric or PIN). Default true. false for a negative test against an application that requires it.",
+      "schema": {
+       "type": "boolean",
+       "default": true
+      }
+     },
+     {
+      "name": "counter",
+      "in": "query",
+      "required": false,
+      "description": "Negative test: report this signature counter instead of the next one (0 - 4294967295). A value no higher than the last one simulates a cloned authenticator; the stored counter never goes back.",
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "corrupt",
+      "in": "query",
+      "required": false,
+      "description": "Negative test: make the assertion one the application must REJECT. signature (a byte flipped), challenge, rpid, type (webauthn.create), flags (user presence and verification cleared).",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "signature",
+        "challenge",
+        "rpid",
+        "type",
+        "flags"
+       ]
+      }
+     },
+     {
+      "name": "format",
+      "in": "query",
+      "required": false,
+      "description": "json (default): the full result, with the credential inside. credential: the body is ONLY the credential object - post it to the application as it is.",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "json",
+        "credential"
+       ],
+       "default": "json"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": false,
+     "description": "The request options JSON, exactly as the application returned it (bare, or wrapped as {\"publicKey\": {...}}). Same as options64 on a GET.",
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "anyOf": [
+          {
+           "type": "object",
+           "required": [
+            "key",
+            "credentialId",
+            "rpId",
+            "origin",
+            "alg",
+            "coseAlg",
+            "uv",
+            "synced",
+            "signCount",
+            "lastUsedTime",
+            "warnings",
+            "credential"
+           ],
+           "properties": {
+            "key": {
+             "type": "string"
+            },
+            "user": {
+             "type": [
+              "string",
+              "null"
+             ]
+            },
+            "userId": {
+             "type": [
+              "string",
+              "null"
+             ]
+            },
+            "credentialId": {
+             "type": "string"
+            },
+            "rpId": {
+             "type": "string"
+            },
+            "origin": {
+             "type": "string"
+            },
+            "alg": {
+             "type": "string"
+            },
+            "coseAlg": {
+             "type": "integer"
+            },
+            "uv": {
+             "type": "boolean"
+            },
+            "synced": {
+             "type": "boolean"
+            },
+            "signCount": {
+             "type": "integer",
+             "description": "The counter in this assertion (0 for a synced passkey)."
+            },
+            "lastUsedTime": {
+             "type": "integer"
+            },
+            "corrupt": {
+             "type": [
+              "string",
+              "null"
+             ]
+            },
+            "warnings": {
+             "type": "array",
+             "items": {
+              "type": "string"
+             }
+            },
+            "credential": {
+             "type": "object",
+             "description": "An AuthenticationResponseJSON (WebAuthn Level 3): what navigator.credentials.get() would give the page. Post it to the application's \"finish sign-in\" endpoint unchanged.",
+             "required": [
+              "id",
+              "rawId",
+              "type",
+              "response",
+              "clientExtensionResults"
+             ],
+             "properties": {
+              "id": {
+               "type": "string"
+              },
+              "rawId": {
+               "type": "string"
+              },
+              "type": {
+               "type": "string",
+               "enum": [
+                "public-key"
+               ]
+              },
+              "authenticatorAttachment": {
+               "type": "string"
+              },
+              "response": {
+               "type": "object",
+               "required": [
+                "clientDataJSON",
+                "authenticatorData",
+                "signature"
+               ],
+               "properties": {
+                "clientDataJSON": {
+                 "type": "string"
+                },
+                "authenticatorData": {
+                 "type": "string"
+                },
+                "signature": {
+                 "type": "string"
+                },
+                "userHandle": {
+                 "type": [
+                  "string",
+                  "null"
+                 ],
+                 "description": "The user.id given at registration (base64url)."
+                }
+               }
+              },
+              "clientExtensionResults": {
+               "type": "object"
+              }
+             }
+            }
+           }
+          },
+          {
+           "type": "object",
+           "description": "An AuthenticationResponseJSON (WebAuthn Level 3): what navigator.credentials.get() would give the page. Post it to the application's \"finish sign-in\" endpoint unchanged.",
+           "required": [
+            "id",
+            "rawId",
+            "type",
+            "response",
+            "clientExtensionResults"
+           ],
+           "properties": {
+            "id": {
+             "type": "string"
+            },
+            "rawId": {
+             "type": "string"
+            },
+            "type": {
+             "type": "string",
+             "enum": [
+              "public-key"
+             ]
+            },
+            "authenticatorAttachment": {
+             "type": "string"
+            },
+            "response": {
+             "type": "object",
+             "required": [
+              "clientDataJSON",
+              "authenticatorData",
+              "signature"
+             ],
+             "properties": {
+              "clientDataJSON": {
+               "type": "string"
+              },
+              "authenticatorData": {
+               "type": "string"
+              },
+              "signature": {
+               "type": "string"
+              },
+              "userHandle": {
+               "type": [
+                "string",
+                "null"
+               ],
+               "description": "The user.id given at registration (base64url)."
+              }
+             }
+            },
+            "clientExtensionResults": {
+             "type": "object"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/Error"
+     },
+     "403": {
+      "$ref": "#/components/responses/Error"
+     },
+     "404": {
+      "$ref": "#/components/responses/Error"
+     },
+     "409": {
+      "$ref": "#/components/responses/Error"
+     },
+     "default": {
+      "$ref": "#/components/responses/Error"
+     }
+    }
+   }
+  },
+  "/passkey/list": {
+   "get": {
+    "tags": [
+     "passkey"
+    ],
+    "operationId": "passkeyList",
+    "summary": "The passkeys a key holds",
+    "description": "Public details only (no keys), oldest first.",
+    "parameters": [
+     {
+      "name": "key",
+      "in": "query",
+      "required": true,
+      "description": "Namespace that holds the passkeys, usually one per test run or per virtual-user pool. 1-128 characters: letters, digits and . _ - : @ + =, starting with a letter, digit or +. Case-sensitive. Anyone who knows the key can sign in with its passkeys: use a random one.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "run-7Q2K9ZX4M1"
+     },
+     {
+      "name": "user",
+      "in": "query",
+      "required": false,
+      "description": "The user name the passkey was registered for. Narrows the choice when several passkeys fit.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "ann@example.com"
+     },
+     {
+      "name": "rpid",
+      "in": "query",
+      "required": false,
+      "description": "Only passkeys for this relying party.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "key",
+          "count",
+          "credentials"
+         ],
+         "properties": {
+          "key": {
+           "type": "string"
+          },
+          "count": {
+           "type": "integer"
+          },
+          "credentials": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "required": [
+             "credentialId",
+             "rpId",
+             "alg",
+             "signCount",
+             "createdTime"
+            ],
+            "properties": {
+             "credentialId": {
+              "type": "string"
+             },
+             "user": {
+              "type": [
+               "string",
+               "null"
+              ]
+             },
+             "userId": {
+              "type": [
+               "string",
+               "null"
+              ],
+              "description": "The user handle (user.id), base64url."
+             },
+             "rpId": {
+              "type": "string"
+             },
+             "alg": {
+              "type": "string",
+              "enum": [
+               "es256",
+               "eddsa",
+               "rs256"
+              ]
+             },
+             "coseAlg": {
+              "type": "integer",
+              "description": "-7, -8 or -257."
+             },
+             "synced": {
+              "type": "boolean"
+             },
+             "discoverable": {
+              "type": "boolean"
+             },
+             "signCount": {
+              "type": "integer"
+             },
+             "createdTime": {
+              "type": "integer"
+             },
+             "lastUsedTime": {
+              "type": "integer"
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/Error"
+     },
+     "default": {
+      "$ref": "#/components/responses/Error"
+     }
+    }
+   }
+  },
+  "/passkey/get": {
+   "get": {
+    "tags": [
+     "passkey"
+    ],
+    "operationId": "passkeyGet",
+    "summary": "One passkey, with its public AND private key",
+    "description": "Everything about one passkey, including the private key (PKCS#8) - so the same passkey can be loaded into a browser's virtual authenticator: cdp is a Chrome DevTools Protocol WebAuthn.Credential, ready for WebAuthn.addCredential (Playwright: a CDP session; Selenium: Credential.createResidentCredential with the same fields). The public key comes as JWK, PEM and COSE.",
+    "parameters": [
+     {
+      "name": "key",
+      "in": "query",
+      "required": true,
+      "description": "Namespace that holds the passkeys, usually one per test run or per virtual-user pool. 1-128 characters: letters, digits and . _ - : @ + =, starting with a letter, digit or +. Case-sensitive. Anyone who knows the key can sign in with its passkeys: use a random one.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "run-7Q2K9ZX4M1"
+     },
+     {
+      "name": "credentialid",
+      "in": "query",
+      "required": true,
+      "description": "The credential id (base64url), as credentialId in earlier results.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "q5Y0mWb9Vj2r8sJX1o4m2A"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "key",
+          "credentialId",
+          "rpId",
+          "alg",
+          "publicKeyJwk",
+          "publicKeyPem",
+          "publicKeyCose",
+          "privateKey",
+          "privateKeyPem",
+          "cdp"
+         ],
+         "properties": {
+          "credentialId": {
+           "type": "string"
+          },
+          "user": {
+           "type": [
+            "string",
+            "null"
+           ]
+          },
+          "userId": {
+           "type": [
+            "string",
+            "null"
+           ],
+           "description": "The user handle (user.id), base64url."
+          },
+          "rpId": {
+           "type": "string"
+          },
+          "alg": {
+           "type": "string",
+           "enum": [
+            "es256",
+            "eddsa",
+            "rs256"
+           ]
+          },
+          "coseAlg": {
+           "type": "integer",
+           "description": "-7, -8 or -257."
+          },
+          "synced": {
+           "type": "boolean"
+          },
+          "discoverable": {
+           "type": "boolean"
+          },
+          "signCount": {
+           "type": "integer"
+          },
+          "createdTime": {
+           "type": "integer"
+          },
+          "lastUsedTime": {
+           "type": "integer"
+          },
+          "key": {
+           "type": "string"
+          },
+          "publicKeyJwk": {
+           "type": "object"
+          },
+          "publicKeyPem": {
+           "type": "string"
+          },
+          "publicKeyCose": {
+           "type": "string",
+           "description": "base64url."
+          },
+          "privateKey": {
+           "type": "string",
+           "description": "PKCS#8 DER, standard base64."
+          },
+          "privateKeyPem": {
+           "type": "string"
+          },
+          "cdp": {
+           "type": "object",
+           "description": "WebAuthn.Credential (CDP); ids and keys in standard base64."
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/Error"
+     },
+     "404": {
+      "$ref": "#/components/responses/Error"
+     },
+     "default": {
+      "$ref": "#/components/responses/Error"
+     }
+    }
+   }
+  },
+  "/passkey/set": {
+   "get": {
+    "tags": [
+     "passkey"
+    ],
+    "operationId": "passkeySet",
+    "summary": "Import a passkey made elsewhere",
+    "description": "Stores a passkey whose private key you already have - for example one read from a browser's virtual authenticator (CDP WebAuthn.getCredentials) after a UI registration - so passkey/sign can use it. Overwrites a passkey with the same credentialid. P-256, Ed25519 and RSA keys.",
+    "parameters": [
+     {
+      "name": "key",
+      "in": "query",
+      "required": true,
+      "description": "Namespace that holds the passkeys, usually one per test run or per virtual-user pool. 1-128 characters: letters, digits and . _ - : @ + =, starting with a letter, digit or +. Case-sensitive. Anyone who knows the key can sign in with its passkeys: use a random one.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "run-7Q2K9ZX4M1"
+     },
+     {
+      "name": "user",
+      "in": "query",
+      "required": true,
+      "description": "User name to file it under.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "ann@example.com"
+     },
+     {
+      "name": "credentialid",
+      "in": "query",
+      "required": true,
+      "description": "The credential id (base64url), as credentialId in earlier results.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "q5Y0mWb9Vj2r8sJX1o4m2A"
+     },
+     {
+      "name": "rpid",
+      "in": "query",
+      "required": true,
+      "description": "Its relying-party id (must be on the allow-list).",
+      "schema": {
+       "type": "string"
+      },
+      "example": "testthis.now"
+     },
+     {
+      "name": "privatekey64",
+      "in": "query",
+      "required": true,
+      "description": "The private key: PKCS#8 DER in base64 (what CDP and passkey/get privateKey give), or PEM text in base64.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "userid",
+      "in": "query",
+      "required": false,
+      "description": "The user handle (base64url). Default random.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "counter",
+      "in": "query",
+      "required": false,
+      "description": "Its current signature counter. Default 0.",
+      "schema": {
+       "type": "integer",
+       "default": 0
+      }
+     },
+     {
+      "name": "synced",
+      "in": "query",
+      "required": false,
+      "description": "As for passkey/register. Default true.",
+      "schema": {
+       "type": "boolean",
+       "default": true
+      }
+     },
+     {
+      "name": "discoverable",
+      "in": "query",
+      "required": false,
+      "description": "As for passkey/register. Default true.",
+      "schema": {
+       "type": "boolean",
+       "default": true
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "key",
+          "credentialId",
+          "rpId",
+          "alg",
+          "saved"
+         ],
+         "properties": {
+          "credentialId": {
+           "type": "string"
+          },
+          "user": {
+           "type": [
+            "string",
+            "null"
+           ]
+          },
+          "userId": {
+           "type": [
+            "string",
+            "null"
+           ],
+           "description": "The user handle (user.id), base64url."
+          },
+          "rpId": {
+           "type": "string"
+          },
+          "alg": {
+           "type": "string",
+           "enum": [
+            "es256",
+            "eddsa",
+            "rs256"
+           ]
+          },
+          "coseAlg": {
+           "type": "integer",
+           "description": "-7, -8 or -257."
+          },
+          "synced": {
+           "type": "boolean"
+          },
+          "discoverable": {
+           "type": "boolean"
+          },
+          "signCount": {
+           "type": "integer"
+          },
+          "createdTime": {
+           "type": "integer"
+          },
+          "lastUsedTime": {
+           "type": "integer"
+          },
+          "key": {
+           "type": "string"
+          },
+          "saved": {
+           "type": "boolean"
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/Error"
+     },
+     "403": {
+      "$ref": "#/components/responses/Error"
+     },
+     "409": {
+      "$ref": "#/components/responses/Error"
+     },
+     "default": {
+      "$ref": "#/components/responses/Error"
+     }
+    }
+   }
+  },
+  "/passkey/delete": {
+   "get": {
+    "tags": [
+     "passkey"
+    ],
+    "operationId": "passkeyDelete",
+    "summary": "Delete one passkey",
+    "description": "As if the user removed it from their device: the application still has the public key, but no sign-in will use it. Deleting one that is not there is a 200 with deleted: false.",
+    "parameters": [
+     {
+      "name": "key",
+      "in": "query",
+      "required": true,
+      "description": "Namespace that holds the passkeys, usually one per test run or per virtual-user pool. 1-128 characters: letters, digits and . _ - : @ + =, starting with a letter, digit or +. Case-sensitive. Anyone who knows the key can sign in with its passkeys: use a random one.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "run-7Q2K9ZX4M1"
+     },
+     {
+      "name": "credentialid",
+      "in": "query",
+      "required": true,
+      "description": "The credential id (base64url), as credentialId in earlier results.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "q5Y0mWb9Vj2r8sJX1o4m2A"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "key",
+          "credentialId",
+          "deleted"
+         ],
+         "properties": {
+          "key": {
+           "type": "string"
+          },
+          "credentialId": {
+           "type": "string"
+          },
+          "deleted": {
+           "type": "boolean"
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/Error"
+     },
+     "default": {
+      "$ref": "#/components/responses/Error"
+     }
+    }
+   }
+  },
+  "/passkey/clear": {
+   "get": {
+    "tags": [
+     "passkey"
+    ],
+    "operationId": "passkeyClear",
+    "summary": "Delete every passkey under a key",
+    "parameters": [
+     {
+      "name": "key",
+      "in": "query",
+      "required": true,
+      "description": "Namespace that holds the passkeys, usually one per test run or per virtual-user pool. 1-128 characters: letters, digits and . _ - : @ + =, starting with a letter, digit or +. Case-sensitive. Anyone who knows the key can sign in with its passkeys: use a random one.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "run-7Q2K9ZX4M1"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "key",
+          "deleted"
+         ],
+         "properties": {
+          "key": {
+           "type": "string"
+          },
+          "deleted": {
+           "type": "integer"
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/Error"
+     },
+     "default": {
+      "$ref": "#/components/responses/Error"
+     }
+    }
+   }
+  },
   "/webhook": {
    "get": {
     "tags": [
@@ -11664,7 +13801,7 @@
            "minimum": 0,
            "maximum": 64,
            "default": 0,
-           "description": "Match on the last N characters (0-64) instead of the whole value, so the expected side can send full values (609829094) and the confirmed side masked ones (xxxxx9094 or 9094). The values given are kept as candidates. The FIRST write to a key fixes this; a later write that asks for another N is a 400. Default 0: whole values."
+           "description": "Match on the last N characters (0-64) instead of the whole value, so the expected side can send full values (209829094) and the confirmed side masked ones (xxxxx9094 or 9094). The values given are kept as candidates. The FIRST write to a key fixes this; a later write that asks for another N is a 400. Default 0: whole values."
           },
           "perfkey": {
            "type": "string",
@@ -11686,14 +13823,14 @@
          "typical": {
           "dataValue": {
            "key": "run42-sms",
-           "value": "609829094",
+           "value": "209829094",
            "value64": "amFuZSt0ZXN0QGV4YW1wbGUuY29t",
            "ignorecase": true,
            "suffix": 4,
            "perfkey": "run42-sms.lag",
            "amount": "120.00"
           },
-          "serializedValue": "key=run42-sms&value=609829094&value64=amFuZSt0ZXN0QGV4YW1wbGUuY29t&ignorecase=true&suffix=4&perfkey=run42-sms.lag&amount=120.00"
+          "serializedValue": "key=run42-sms&value=209829094&value64=amFuZSt0ZXN0QGV4YW1wbGUuY29t&ignorecase=true&suffix=4&perfkey=run42-sms.lag&amount=120.00"
          }
         }
        }
@@ -11854,7 +13991,7 @@
       "schema": {
        "type": "string"
       },
-      "example": "609829094"
+      "example": "209829094"
      },
      {
       "name": "value64",
@@ -11881,7 +14018,7 @@
       "name": "suffix",
       "in": "query",
       "required": false,
-      "description": "Match on the last N characters (0-64) instead of the whole value, so the expected side can send full values (609829094) and the confirmed side masked ones (xxxxx9094 or 9094). The values given are kept as candidates. The FIRST write to a key fixes this; a later write that asks for another N is a 400. Default 0: whole values.",
+      "description": "Match on the last N characters (0-64) instead of the whole value, so the expected side can send full values (209829094) and the confirmed side masked ones (xxxxx9094 or 9094). The values given are kept as candidates. The FIRST write to a key fixes this; a later write that asks for another N is a 400. Default 0: whole values.",
       "schema": {
        "type": "integer",
        "minimum": 0,
@@ -12175,7 +14312,7 @@
            "minimum": 0,
            "maximum": 64,
            "default": 0,
-           "description": "Match on the last N characters (0-64) instead of the whole value, so the expected side can send full values (609829094) and the confirmed side masked ones (xxxxx9094 or 9094). The values given are kept as candidates. The FIRST write to a key fixes this; a later write that asks for another N is a 400. Default 0: whole values."
+           "description": "Match on the last N characters (0-64) instead of the whole value, so the expected side can send full values (209829094) and the confirmed side masked ones (xxxxx9094 or 9094). The values given are kept as candidates. The FIRST write to a key fixes this; a later write that asks for another N is a 400. Default 0: whole values."
           },
           "perfkey": {
            "type": "string",
@@ -12197,14 +14334,14 @@
          "typical": {
           "dataValue": {
            "key": "run42-sms",
-           "value": "609829094",
+           "value": "209829094",
            "value64": "amFuZSt0ZXN0QGV4YW1wbGUuY29t",
            "ignorecase": true,
            "suffix": 4,
            "perfkey": "run42-sms.lag",
            "amount": "120.00"
           },
-          "serializedValue": "key=run42-sms&value=609829094&value64=amFuZSt0ZXN0QGV4YW1wbGUuY29t&ignorecase=true&suffix=4&perfkey=run42-sms.lag&amount=120.00"
+          "serializedValue": "key=run42-sms&value=209829094&value64=amFuZSt0ZXN0QGV4YW1wbGUuY29t&ignorecase=true&suffix=4&perfkey=run42-sms.lag&amount=120.00"
          }
         }
        }
@@ -12365,7 +14502,7 @@
       "schema": {
        "type": "string"
       },
-      "example": "609829094"
+      "example": "209829094"
      },
      {
       "name": "value64",
@@ -12392,7 +14529,7 @@
       "name": "suffix",
       "in": "query",
       "required": false,
-      "description": "Match on the last N characters (0-64) instead of the whole value, so the expected side can send full values (609829094) and the confirmed side masked ones (xxxxx9094 or 9094). The values given are kept as candidates. The FIRST write to a key fixes this; a later write that asks for another N is a 400. Default 0: whole values.",
+      "description": "Match on the last N characters (0-64) instead of the whole value, so the expected side can send full values (209829094) and the confirmed side masked ones (xxxxx9094 or 9094). The values given are kept as candidates. The FIRST write to a key fixes this; a later write that asks for another N is a 400. Default 0: whole values.",
       "schema": {
        "type": "integer",
        "minimum": 0,
@@ -13789,9 +15926,9 @@
            "confirmed": 2,
            "shortBy": 1,
            "candidates": [
-            "609857377",
-            "609887377",
-            "609937377"
+            "209857377",
+            "209887377",
+            "209937377"
            ],
            "confirmedValues": [
             "xxxxx7377"
@@ -14006,7 +16143,7 @@
           "confirmed": 0,
           "shortBy": 1,
           "candidates": [
-           "609850661"
+           "209850661"
           ],
           "expectedTime": 1795680000,
           "checks": 2

@@ -23,8 +23,8 @@ import sys
 import urllib.parse
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-ORDER = ['lists', 'names', 'mail', 'sms', 'totp', 'webhook', 'lock', 'qr', 'perf', 'recon', 'voice', 'health',
-         'trace']
+ORDER = ['lists', 'names', 'mail', 'sms', 'totp', 'passkey', 'webhook', 'lock', 'qr', 'perf', 'recon', 'voice',
+         'health', 'trace']
 VERSION = json.load(open(os.path.join(ROOT, 'src', 'version.json'), encoding='utf-8'))['version']
 
 ERROR_SCHEMA = {
@@ -178,7 +178,8 @@ def build_openapi():
             'description': (
                 'Helper endpoints for end-to-end and load test automation: shared test-data '
                 'lists, regional names, locks, an email catcher and sender with attachment '
-                'search, a webhook catcher, TOTP codes, QR codes, performance statistics, '
+                'search, a webhook catcher, TOTP codes, a passkey (WebAuthn) authenticator, '
+                'QR codes, performance statistics, '
                 'reconciliation of submitted against processed records '
                 'and spoken utterances for voice interfaces, plus build information and an end-to-end '
                 'self-test of the deployment (health). Every response carries an X-Build header '
@@ -213,6 +214,7 @@ def build_openapi():
 
 # ------------------------------------------------------------------ OpenAPI 3.2
 TAG_SUMMARY = {'lists': 'Lists', 'names': 'Names', 'mail': 'Mail', 'sms': 'SMS', 'totp': 'TOTP',
+               'passkey': 'Passkeys',
                'webhook': 'Webhooks', 'lock': 'Locks', 'qr': 'QR codes', 'perf': 'Performance',
                'recon': 'Reconciliation',
                'voice': 'Voice', 'health': 'Health', 'trace': 'Traces', 'discovery': 'Discovery'}

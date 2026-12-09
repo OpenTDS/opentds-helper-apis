@@ -5,3 +5,4 @@ boto3>=1.34
 moto[all,server]>=5.1,<6   # server: moto_server for the Node.js lists suite
 python-hcl2>=4.3   # tests/test_terraform_parity.py (terraform/ matches template.yaml)
 opencv-python-headless>=4.8   # tests/test_qr.py decodes the generated QR codes
+webauthn>=2.0   # tests/test_passkey.py checks passkey against py_webauthn (the whole file skips without it)

@@ -2,7 +2,7 @@
 
 > **Open source (MIT), not accepting contributions at this time.** Fork freely; see [CONTRIBUTING.md](CONTRIBUTING.md).
 
-**Status (v1.3.0):** deployed from a fresh clone into a brand-new AWS account and
+**Status (v1.4.0):** deployed from a fresh clone into a brand-new AWS account and
 checked end to end with [`scripts/test-deployment.ps1`](scripts/test-deployment.ps1);
 the offline test suite runs on every push. Deploying from GitHub Actions
 (`scripts/setup-github-deploy.ps1`) is new and has not yet been run against a real
@@ -25,6 +25,7 @@ https://api.<domain>/v1/<service>/<action>?param=value
 | `sms` | Read texts caught by registered capture handsets, send real texts to those handsets, or simulate texts to any other number (`mocksend`) |
 | `webhook` | Capture webhooks from the system under test and wait for them |
 | `totp` | RFC 6238 codes for MFA-protected test accounts |
+| `passkey` | A software authenticator: register passkeys and sign in with them from scripts (WebAuthn, ES256/EdDSA/RS256), with negative tests (tampered, wrong site, cloned key, no user verification) and keys a browser's virtual authenticator can load. Only for the relying parties in `-PasskeyRpIds` |
 | `qr` | QR codes as JSON (base64 PNG), SVG or an HTML page |
 | `perf` | Record response times, get percentiles and time series, gate a pipeline |
 | `recon` | Reconcile what a test submitted (`expect`) with what it saw processed (`confirm`), matched by count per key (`suffix=N` for full values against masked ones): outstanding / unexpected records, short / over / reconciled-by-count groups with their candidates, processing lag, and a gate |
@@ -54,6 +55,8 @@ src/                     ONE Lambda code package shared by every function
   lists*.js              lists (Node.js)
   mail*.py               mail (API, inbox, send, attachments, extraction, S3 receive)
   webhook.py totp.py lock.py names.py names_data.py qr.py perf.py recon.py
+  passkey.py             passkey (the authenticator); passkey_crypto.py: P-256, Ed25519, RSA,
+                         PKCS#8, COSE and CBOR in plain Python (no cryptography package)
   voice*.py              voice (API, tags -> script -> SSML, audio helpers, S3/Polly store, play page;
                          voice_listen + voice_words: Transcribe jobs, and finding/comparing what was heard)
   discovery.py           /v1 index, openapi.json, openapi-3.0.json, llms.txt, /.well-known/*
@@ -104,13 +107,14 @@ The script:
    (recommended) instead of replacing it;
 5. packages `src/` into a staging bucket and deploys with **every** parameter.
    Settings you don't pass keep the stack's current value (allow-lists, SMS
-   handsets and region, throttles, retention); pass `''` to clear a list;
+   handsets and region, passkey relying parties, throttles, retention); pass
+   `''` to clear a list;
 6. prints the outputs and warns if SES is still in the sandbox.
 
 First deploy takes ~5–10 minutes (ACM DNS validation). Useful options:
 `-StackName`, `-Region` (default `ap-southeast-2`; must support SES
 receiving), `-ApiHostLabel`, `-EmailSendAllowedTo`, `-EmailSendAllowedDomains`,
-`-ThrottleRateLimit`, `-ThrottleBurstLimit`, `-Yes` (no prompts).
+`-PasskeyRpIds`, `-ThrottleRateLimit`, `-ThrottleBurstLimit`, `-Yes` (no prompts).
 
 ### SES production access (one manual step)
 
@@ -125,7 +129,56 @@ aws sesv2 put-account-details --region ap-southeast-2 `
 ```
 
 While in the sandbox, sends to allow-listed recipients outside the domain fail
-with SES AccessDenied (the API returns 502).
+with SES AccessDenied (the API returns 502). See the next section for ways
+round that while you wait.
+
+### Letting `mail/send` reach your application's inbox
+
+`mail/send` delivers to any address at `<domain>` (the catcher) with no
+set-up. To send *into* the application you are testing (an email-to-case
+address, a support or enquiries inbox), put that address on the allow-list.
+For example, to reach the enquiries inbox of the Medical Centre demo app:
+
+```powershell
+.\deploy.ps1 -Domain example.com -EmailSendAllowedTo "enquiries@medicalcentre.example.org"
+```
+
+With Terraform, set it in `terraform.tfvars` and run `terraform apply`:
+
+```hcl
+email_send_allowed_to = ["enquiries@medicalcentre.example.org"]
+```
+
+This is a stack update that changes only the mail functions' environment, so
+it is quick. Things to know:
+
+* **Passing a list replaces it.** `-EmailSendAllowedTo "a@x.example"` drops
+  whatever was there before. To add a second inbox, pass both:
+  `-EmailSendAllowedTo "enquiries@medicalcentre.example.org,support@shop.example.net"`.
+  Leaving the parameter out keeps the current list; `''` clears it.
+* **Prefer exact addresses to domains.** The endpoint is public and
+  unauthenticated, so anyone can send to anything on the list.
+  `-EmailSendAllowedDomains "medicalcentre.example.org"` opens every mailbox at
+  that domain; `*.example.org` opens every subdomain (but not `example.org`
+  itself).
+* **The list is fixed at deploy time.** No API call changes it; that is
+  deliberate for a public endpoint.
+* **The SES sandbox still applies.** The allow-list is this API's check; SES
+  makes its own. While the account is in the sandbox, SES delivers only to
+  verified identities, and a send to an allow-listed address that SES will not
+  accept comes back as a **502** (`SES refused the message`), not a 403. Three
+  ways through:
+  * request production access (above);
+  * if the application's domain is already a verified SES identity **in the
+    same account and region** (for example, the Medical Centre app deployed
+    alongside this stack), sandbox sends to it already work;
+  * otherwise verify the single address, then click the link SES sends to it:
+    `aws sesv2 create-email-identity --email-identity enquiries@medicalcentre.example.org --region ap-southeast-2`
+* **Check it** with one send:
+  `https://api.example.com/v1/mail/send?from=qa@example.com&to=enquiries@medicalcentre.example.org&subject=Allow-list%20check&body=hello`.
+  A 200 with `"result": "sent"` means SES accepted it. A 403 body lists the
+  addresses and domains this deployment actually allows. A 502 is SES (see the
+  sandbox point).
 
 ## Text messages (SMS)
 
@@ -154,6 +207,29 @@ Android capture app: post to
 `https://api.<domain>/v1/sms/receive?number=<handset number>` with `Content-Type:
 application/json`, the `X-Device-Key` header, and a body `{"sender": ..., "time": <epoch ms>,
 "body": ...}` (the old `Sender`/`Time`/`Message` names are also accepted).
+
+## Passkeys
+
+`passkey/register` and `passkey/sign` act as the authenticator in a WebAuthn sign-up or sign-in,
+so a script with no browser can get past a passkey login: it passes the options the application
+returned from its "begin" step and posts the `credential` it gets back to the "finish" step.
+Private keys are kept in DynamoDB (default encryption; no KMS key, so no monthly charge) under
+the caller's `key`, 30 days after last use (`-PasskeyRetentionDays`), at most 100 per key.
+
+The endpoint is open, so it signs only for the relying parties (domains) in `-PasskeyRpIds`, each
+with its subdomains, plus `localhost`; anything else is a 403. The rpId hash is inside the signed
+authenticator data, so nothing this service produces is accepted by any other site. List only the
+applications you test:
+
+```powershell
+.\deploy.ps1 -Domain testdata.help -HostedZoneId <zone> -Region us-west-1 -PasskeyRpIds "testthis.now"
+```
+
+Attestation is always `none`; an application that requires attestation or particular
+authenticator models will refuse these passkeys. The function has 1024 MB because an `rs256`
+passkey makes a 2048-bit RSA key in plain Python (about a second); `es256` and `eddsa` take
+milliseconds. `tests/test_passkey.py` checks every credential with py_webauthn, an independent
+relying-party library.
 
 ## Voice
 
@@ -217,7 +293,8 @@ function carries the same three values, so:
   (`src/version.json`), region and services — and calls nothing;
 * `GET /v1/health/check` sends a real request with a known answer to every
   service through the public API (lists, lock, names, qr, totp with the RFC 6238
-  vectors, webhook, perf, a real mail round trip through SES inbound with an
+  vectors, a passkey registered and signed in with for localhost and its
+  signature checked, webhook, perf, a real mail round trip through SES inbound with an
   attachment search, a mock SMS, Polly voices, a stored utterance and `voice/find`
   listening to it through Transcribe) and reads
   every function's configured build, flagging any on another build.
@@ -270,7 +347,8 @@ There is deliberately no authentication. What limits abuse:
   500 rps / 1000 burst across the v1 API). Raise them for big load tests.
 * **Mail send allow-list** — `from` must be at the domain; `to` must be at the
   domain or in `EmailSendAllowedTo` / `EmailSendAllowedDomains`. Keep those
-  short: anyone can call the endpoint.
+  short: anyone can call the endpoint. See
+  [Letting `mail/send` reach your application's inbox](#letting-mailsend-reach-your-applications-inbox).
 * **Size caps in code** — 4 MB request bodies, 50 MB imports, 100 MB stored
   attachments, 28 MB outbound attachments, 3000 characters per utterance.
 * **Voice synthesis budget** — `VoiceDailyCharacters` characters to Polly per UTC
@@ -340,6 +418,10 @@ documents are current and that nothing references the pre-v1 deployment.
   register under the same key are kept.
 * The mail table has no TTL (a plain TTL would break the pop pointer logic);
   `mail/clear` is the way to empty an address.
+* A 403 from `mail/send` returns the configured allow-list (`allowedAddresses`,
+  `allowedDomains`) to any caller. That helps a test author fix the request,
+  but it also tells anyone which real inboxes the endpoint can reach. Consider
+  a setting that leaves them out of the response.
 * Mail sent to several of the domain's addresses at once (Cc/Bcc) is filed
   under the first matching header address, as before.
 * `BinaryMediaTypes` is `text/csv` and `application/octet-stream`. Verify on

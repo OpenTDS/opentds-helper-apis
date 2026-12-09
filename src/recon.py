@@ -1,6 +1,6 @@
 """recon - reconcile what a test submitted with what was confirmed processed (v1).
 
-GET  /v1/recon/expect?key=run42&value=609829094[&suffix=4][&ignorecase=true][&<field>=...][&perfkey=]
+GET  /v1/recon/expect?key=run42&value=209829094[&suffix=4][&ignorecase=true][&<field>=...][&perfkey=]
 POST /v1/recon/expect?key=run42[&suffix=4]   body: JSON array, CSV with a 'value' column, or one value per line
 GET  /v1/recon/confirm?key=run42&value=xxxxx9094[&<field>=...][&perfkey=run42.lag]
 POST /v1/recon/confirm?key=run42
@@ -13,7 +13,7 @@ COUNT MATCHING. Every expect and every confirm is one record, and records are
 matched by COUNT per match key (multiset semantics): a key expected 3 times needs
 3 confirmations. Nothing is ever deduplicated. The match key is the value itself,
 or - with suffix=N, fixed by the key's first write - its last N characters, so the
-expected side can send full values (609829094) and the confirmed side masked ones
+expected side can send full values (209829094) and the confirmed side masked ones
 (xxxxx9094). The values given are kept and reported as candidates.
 
 A group (one match key) is in one state:

@@ -1,7 +1,7 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: >-
   Test Helper API v1 - public helper endpoints for end-to-end and load test
-  automation (lists, names, lock, mail, sms, webhook, totp, qr, perf, recon, voice,
+  automation (lists, names, lock, mail, sms, webhook, totp, passkey, qr, perf, recon, voice,
   health, trace) served at
   https://<ApiHostLabel>.<Domain>/v1 with discovery documents at the domain root.
 
@@ -22,12 +22,12 @@ Description: >-
 #
 #  API GATEWAY DEPLOYMENTS: routes are proxy resources, so adding an ACTION
 #  needs only a code change. Adding or removing a SERVICE (resources/methods)
-#  needs the V1Deployment logical id bumped (V1DeploymentF -> V1DeploymentG),
+#  needs the V1Deployment logical id bumped (V1DeploymentG -> V1DeploymentH),
 #  or the stage keeps serving the old routes with no error.
 #
 #  NO AUTHENTICATION by design. Protection is: stage throttling, the mail
-#  recipient allow-list, the daily voice synthesis budget, S3 lifecycle rules
-#  and size caps in code.
+#  recipient allow-list, the passkey relying-party allow-list, the daily voice
+#  synthesis budget, S3 lifecycle rules and size caps in code.
 # =============================================================================
 
 Parameters:
@@ -172,6 +172,21 @@ Parameters:
     Default: 30
     MinValue: 1
     Description: Days a captured webhook is kept (DynamoDB TTL).
+  PasskeyRpIds:
+    Type: String
+    Default: ''
+    AllowedPattern: '^[a-z0-9.,* -]*$'
+    Description: >-
+      Comma-separated relying-party ids (domains) passkey/register and
+      passkey/sign act as an authenticator for, e.g. testthis.now. Each also
+      covers its subdomains; localhost is always allowed. The rpId is inside
+      every signature, so what the service produces is useless to any site not
+      listed. Keep it to applications you test: the endpoint is public.
+  PasskeyRetentionDays:
+    Type: Number
+    Default: 30
+    MinValue: 1
+    Description: Days a passkey is kept after it was last used (DynamoDB TTL).
   VoiceRegion:
     Type: String
     Default: ap-southeast-2
@@ -261,6 +276,8 @@ Metadata:
         Parameters: [ThrottleRateLimit, ThrottleBurstLimit, WebhookRetentionDays]
       - Label: { default: Text messages (SMS) }
         Parameters: [SmsDeviceKeys, SmsSendAllowedNumbers, SmsRegion, SmsSendIntervalSeconds]
+      - Label: { default: Passkeys }
+        Parameters: [PasskeyRpIds, PasskeyRetentionDays]
       - Label: { default: Voice }
         Parameters: [VoiceRegion, VoiceName, VoiceEngine, VoiceDailyCharacters, VoiceLanguage, VoiceDailyListenSeconds]
       - Label: { default: Build (filled in by deploy.ps1) }
@@ -472,6 +489,25 @@ Resources:
       KeySchema:
         - { AttributeName: key, KeyType: HASH }
         - { AttributeName: user, KeyType: RANGE }
+
+  # passkey: one item per credential (key, cred = credentialId). The private key
+  # is stored with it: the endpoint is open by design, like totp secrets, and
+  # passkey/get hands it out. Default (AWS owned key) encryption at rest.
+  PasskeyTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: key, AttributeType: S }
+        - { AttributeName: cred, AttributeType: S }
+      KeySchema:
+        - { AttributeName: key, KeyType: HASH }
+        - { AttributeName: cred, KeyType: RANGE }
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
 
   LockTable:
     Type: AWS::DynamoDB::Table
@@ -1083,6 +1119,28 @@ Resources:
                 Resource:
                   - !GetAtt TotpTable.Arn
 
+  PasskeyRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub 'arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole'
+        - !If [UseTracing, !Sub 'arn:${AWS::Partition}:iam::aws:policy/AWSXRayDaemonWriteAccess', !Ref AWS::NoValue]
+      Policies:
+        - PolicyName: service
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem, dynamodb:Query, dynamodb:DeleteItem, dynamodb:BatchWriteItem]
+                Resource:
+                  - !GetAtt PasskeyTable.Arn
+
   LockRole:
     Type: AWS::IAM::Role
     Properties:
@@ -1461,6 +1519,29 @@ Resources:
           BASE_URL: !Sub 'https://${ApiHostLabel}.${Domain}/v1'
           TOTP_TABLE: !Ref TotpTable
 
+  # 1024 MB for the CPU: an rs256 passkey makes a 2048-bit RSA key in pure
+  # Python (about a second at this size); es256 and eddsa take milliseconds.
+  PasskeyFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      Runtime: python3.12
+      Handler: passkey.handler
+      Code: ./src
+      Role: !GetAtt PasskeyRole.Arn
+      MemorySize: 1024
+      Timeout: 15
+      TracingConfig:
+        Mode: !If [UseTracing, Active, PassThrough]
+      Environment:
+        Variables:
+          BUILD_ID: !Ref BuildId
+          BUILD_COMMIT: !Ref BuildCommit
+          DEPLOYED_TIME: !Ref DeployedTime
+          BASE_URL: !Sub 'https://${ApiHostLabel}.${Domain}/v1'
+          PASSKEY_TABLE: !Ref PasskeyTable
+          PASSKEY_RP_IDS: !Ref PasskeyRpIds
+          PASSKEY_RETENTION_DAYS: !Ref PasskeyRetentionDays
+
   LockFunction:
     Type: AWS::Lambda::Function
     Properties:
@@ -1666,7 +1747,7 @@ Resources:
           BASE_URL: !Sub 'https://${ApiHostLabel}.${Domain}/v1'
           MAIL_DOMAIN: !Ref Domain
           HEALTH_TABLE: !Ref HealthTable
-          HEALTH_FUNCTIONS: !Sub 'lists=${ListsFunction},lists_worker=${ListsWorkerFunction},mail=${MailFunction},mail_inbox=${MailInboxFunction},mail_receive=${MailReceiveFunction},webhook=${WebhookFunction},totp=${TotpFunction},lock=${LockFunction},perf=${PerfFunction},recon=${ReconFunction},sms=${SmsFunction},voice=${VoiceFunction},names=${NamesFunction},qr=${QrFunction},discovery=${DiscoveryFunction},trace=${TraceFunction}'
+          HEALTH_FUNCTIONS: !Sub 'lists=${ListsFunction},lists_worker=${ListsWorkerFunction},mail=${MailFunction},mail_inbox=${MailInboxFunction},mail_receive=${MailReceiveFunction},webhook=${WebhookFunction},totp=${TotpFunction},passkey=${PasskeyFunction},lock=${LockFunction},perf=${PerfFunction},recon=${ReconFunction},sms=${SmsFunction},voice=${VoiceFunction},names=${NamesFunction},qr=${QrFunction},discovery=${DiscoveryFunction},trace=${TraceFunction}'
 
   # ===========================================================================
   # V1 API - /v1/<service> and /v1/<service>/{proxy+}, ANY method, Lambda proxy.
@@ -2124,6 +2205,45 @@ Resources:
         IntegrationHttpMethod: POST
         Uri: !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${TotpFunction.Arn}/invocations'
 
+  # ---- /v1/passkey
+  PasskeyResource:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      RestApiId: !Ref V1Api
+      ParentId: !GetAtt V1Api.RootResourceId
+      PathPart: 'passkey'
+
+  PasskeyMethod:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref V1Api
+      ResourceId: !Ref PasskeyResource
+      HttpMethod: ANY
+      AuthorizationType: NONE
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${PasskeyFunction.Arn}/invocations'
+
+  PasskeyProxyResource:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      RestApiId: !Ref V1Api
+      ParentId: !Ref PasskeyResource
+      PathPart: '{proxy+}'
+
+  PasskeyProxyMethod:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref V1Api
+      ResourceId: !Ref PasskeyProxyResource
+      HttpMethod: ANY
+      AuthorizationType: NONE
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${PasskeyFunction.Arn}/invocations'
+
   # ---- /v1/qr
   QrResource:
     Type: AWS::ApiGateway::Resource
@@ -2384,6 +2504,14 @@ Resources:
       Principal: apigateway.amazonaws.com
       SourceArn: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${V1Api}/*'
 
+  PasskeyInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref PasskeyFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${V1Api}/*'
+
   QrInvokePermission:
     Type: AWS::Lambda::Permission
     Properties:
@@ -2493,9 +2621,9 @@ Resources:
         application/json: '{"error": $context.error.messageString, "gatewayError": "$context.error.responseType"}'
 
   # Bump this logical id when V1Api resources or methods change.
-  V1DeploymentF:
+  V1DeploymentG:
     Type: AWS::ApiGateway::Deployment
-    DependsOn: [V1RootMethod, V1ProxyMethod, ListsMethod, ListsProxyMethod, NamesMethod, NamesProxyMethod, LockMethod, LockProxyMethod, MailMethod, MailProxyMethod, MailPopMethod, MailResetMethod, MailClearMethod, SmsMethod, SmsProxyMethod, VoiceMethod, VoiceProxyMethod, WebhookMethod, WebhookProxyMethod, TotpMethod, TotpProxyMethod, QrMethod, QrProxyMethod, PerfMethod, PerfProxyMethod, ReconMethod, ReconProxyMethod, HealthMethod, HealthProxyMethod, TraceMethod, TraceProxyMethod, V1Default4xxResponse, V1Default5xxResponse]
+    DependsOn: [V1RootMethod, V1ProxyMethod, ListsMethod, ListsProxyMethod, NamesMethod, NamesProxyMethod, LockMethod, LockProxyMethod, MailMethod, MailProxyMethod, MailPopMethod, MailResetMethod, MailClearMethod, SmsMethod, SmsProxyMethod, VoiceMethod, VoiceProxyMethod, WebhookMethod, WebhookProxyMethod, TotpMethod, TotpProxyMethod, PasskeyMethod, PasskeyProxyMethod, QrMethod, QrProxyMethod, PerfMethod, PerfProxyMethod, ReconMethod, ReconProxyMethod, HealthMethod, HealthProxyMethod, TraceMethod, TraceProxyMethod, V1Default4xxResponse, V1Default5xxResponse]
     Properties:
       RestApiId: !Ref V1Api
 
@@ -2503,7 +2631,7 @@ Resources:
     Type: AWS::ApiGateway::Stage
     Properties:
       RestApiId: !Ref V1Api
-      DeploymentId: !Ref V1DeploymentF
+      DeploymentId: !Ref V1DeploymentG
       StageName: live
       TracingEnabled: !If [UseTracing, true, false]
       MethodSettings:

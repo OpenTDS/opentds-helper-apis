@@ -1,6 +1,6 @@
 # Test Helper API v1
 
-> A free, no-login HTTP API that gives software tests the things they usually have to fake: queues of test data, throwaway email inboxes, SMS capture, webhook capture, locks, TOTP codes, QR codes, realistic personas, performance statistics, reconciliation of what a test submitted against what was processed, and both halves of a spoken conversation with a voice interface: saying things to it, and hearing what it says back. A `health` service reports the deployed build and self-tests every service end to end. Every endpoint is a plain URL you can open in a browser.
+> A free, no-login HTTP API that gives software tests the things they usually have to fake: queues of test data, throwaway email inboxes, SMS capture, webhook capture, locks, TOTP codes, passkey sign-ups and sign-ins, QR codes, realistic personas, performance statistics, reconciliation of what a test submitted against what was processed, and both halves of a spoken conversation with a voice interface: saying things to it, and hearing what it says back. A `health` service reports the deployed build and self-tests every service end to end. Every endpoint is a plain URL you can open in a browser.
 
 Base URL: `{BASE_URL}`
 
@@ -38,7 +38,7 @@ Every example in this file is a complete URL. Replace the values after `=` with 
 ```
 
 * Everything in the path is lower case, single words, no hyphens, no underscores, no camelCase.
-* Services: `lists`, `names`, `lock`, `mail`, `sms`, `webhook`, `totp`, `qr`, `perf`, `recon`, `voice`, `health`, `trace`.
+* Services: `lists`, `names`, `lock`, `mail`, `sms`, `webhook`, `totp`, `passkey`, `qr`, `perf`, `recon`, `voice`, `health`, `trace`.
 * `GET /v1` returns a JSON index of all services.
 * `GET /v1/<service>` returns a JSON list of that service's actions.
 * Path segments are matched case-insensitively too (`/v1/lists/LIST` works), but always write them lower case.
@@ -48,7 +48,7 @@ Every example in this file is a complete URL. Replace the values after `=` with 
 ### 1.2 HTTP methods
 
 * **Every endpoint answers GET.** You can drive the whole API with nothing but URLs. When in doubt, use GET.
-* Ten endpoints also accept a request body with POST: `lists/import`, `mail/send`, `mail/attachments/save`, `recon/expect`, `recon/confirm`, `voice/say`, `voice/save`, `voice/listen`, `voice/find`, `voice/compare`. For these the query-string parameters are identical in GET and POST; POST just lets you send a large body.
+* Twelve endpoints also accept a request body with POST: `lists/import`, `mail/send`, `mail/attachments/save`, `passkey/register`, `passkey/sign`, `recon/expect`, `recon/confirm`, `voice/say`, `voice/save`, `voice/listen`, `voice/find`, `voice/compare`. For these the query-string parameters are identical in GET and POST; POST just lets you send a large body.
 * `webhook/receive` accepts ANY method (GET, POST, PUT, PATCH, DELETE…) because it is the target your system-under-test calls.
 * `sms/receive` is POST only and needs a secret header (see Section 3.5). Normal callers never use it.
 * All other endpoints ignore the method: a POST with query parameters behaves exactly like the GET.
@@ -86,7 +86,7 @@ These names mean the same thing in every service.
 | `key` | A namespace or item name YOU choose. 1–128 characters. Allowed: letters, digits and `. _ - : @ + =`. Must start with a letter, digit or `+`. **Case-sensitive** (`Users` and `users` are different keys). A `+` must be sent as `%2B`, because a bare `+` in a URL becomes a space. |
 | `address` | An email address. This is the mail catcher's namespace. Case-insensitive. |
 | `name` | A named item inside a key: a variable or a counter. |
-| `user` | A user inside a key (TOTP only). |
+| `user` | A user inside a key (`totp`, `passkey`). |
 | `ref` | A handle the API gave you earlier that you pass back: an import reference, a received-attachment reference, a lock reference, a generated utterance (`v…`), a listening (`h…`). Never invent one. |
 | `value` | The thing being stored. |
 | `text` / `text64` | Literal text (a QR payload, a search term, the words to speak, the words expected to be heard). |
@@ -118,6 +118,7 @@ The same verb means the same thing in every service.
 | `delete` | Delete one item. |
 | `acquire` / `release` | Take / give back a lock. |
 | `send` / `receive` | Outbound / inbound message. |
+| `register` / `sign` | Create a passkey / sign in with one (`passkey` only): answer the application's registration or sign-in challenge as an authenticator would. |
 | `save` | Store a file. |
 | `say` | Turn text into spoken audio (`voice` only). The same request always returns the same stored audio. |
 | `listen` | Turn audio into the words spoken in it (`voice` only). The same audio is transcribed once. |
@@ -158,8 +159,9 @@ Load-test tools count non-2xx responses as failures, so these common situations 
 
 ### 1.10 Things that ARE errors
 
-* A named thing that does not exist (`lists/vars/get`, `totp/get`, `mail/attachments/get`, an unknown `names` region) → **404**.
-* Not permitted (`mail/send` with a `from` outside the mail domain or a `to` that is not allowed; `sms/send` to an unregistered number; `sms/mocksend` to a registered one) → **403**, with the allowed values or a `hint` in the body.
+* A named thing that does not exist (`lists/vars/get`, `totp/get`, `mail/attachments/get`, `passkey/get`, an unknown `names` region; `passkey/sign` when no passkey under the key fits) → **404**.
+* Not permitted (`mail/send` with a `from` outside the mail domain or a `to` that is not allowed; `sms/send` to an unregistered number; `sms/mocksend` to a registered one; a `passkey` call for a relying party not on the deployment's list) → **403**, with the allowed values or a `hint` in the body.
+* A conflict `passkey` will not resolve by guessing → **409**: `passkey/sign` when several passkeys fit (the body lists `candidates`), `passkey/register` when the options exclude a passkey the key already holds, or the key already holds 100.
 * Too fast (`sms/send` more than once per 10 s per handset) → **429** with `retryAfterSeconds`.
 * A password-protected PDF opened without the right password → **422** with `passwordRequired` or `passwordIncorrect`.
 * `voice/say` with `strict=true` and a tag the engine cannot render → **422** with the `tags` that would not be heard.
@@ -185,7 +187,7 @@ with extra fields when they help: `hint` (what to do instead), `allowed` (the va
 
 * The gateway gives up at 29 seconds, so `wait` is capped at 20 s (25 s for `lists/import`).
 * A request body is capped at about 4 MB. Anything larger (up to 50 MB for list imports, 100 MB for mail attachments) must go to S3 via an `upload/url` presigned POST.
-* Received email and its attachments are kept 7 days; uploaded import files 90 days; raw `perf` points 7 days; locks at most 60 s; generated `voice` utterances 30 days after their last use; a `recon` key 30 days after its first write; audio given to `voice/listen`, and its words, 30 days. Lists, variables, counters, the cleanup register, TOTP secrets, saved attachments and saved audio do not expire.
+* Received email and its attachments are kept 7 days; uploaded import files 90 days; raw `perf` points 7 days; locks at most 60 s; generated `voice` utterances 30 days after their last use; a `recon` key 30 days after its first write; a passkey 30 days after its last use; audio given to `voice/listen`, and its words, 30 days. Lists, variables, counters, the cleanup register, TOTP secrets, saved attachments and saved audio do not expire.
 * One `voice/say` utterance is at most 3000 characters. Audio POSTed to `voice/listen` is at most 4096 KB (about 87 s of 24 kHz samples, 131 s at 16 kHz; much longer as MP3).
 
 ### 1.12 Where the answer is in the response
@@ -213,6 +215,9 @@ Different services put the thing you asked for in different fields. Read these, 
 | `webhook/list` | `events` (array) | `events: []` (200) |
 | `webhook/pop` | the event's fields (`body`, `json`, `headers`, `seq`…), `remaining` | `exhausted: true`, `body: null` (200); `pending: true` when one is arriving |
 | `totp/get` | `code` (string), plus `nextCode`, `previousCode`, `secondsRemaining` | 404 |
+| `passkey/register` | `credential` (object: post it to the application), `credentialId` | 403 (site not allowed), 409 |
+| `passkey/sign` | `credential` (object: post it to the application), `signCount` | 404 (no passkey fits), 409 (several fit: `candidates`) |
+| `passkey/get` | `privateKey`, `publicKeyPem`, `cdp` | 404 |
 | `qr/get` | `png` / `dataUri` (json) or the image (svg) | — |
 | `perf/stats` | count, mean, `p<nn>` fields | `count: 0` |
 | `voice/say`, `voice/get` | `data` (base64 audio) or `url`; plus `ref`, `text`, `durationMs`, `tags[]` | 404 for an unknown `ref`/`key` |
@@ -259,6 +264,10 @@ Different services put the thing you asked for in different fields. Read these, 
 | Give my application a URL to call, then see what it sent | `webhook/receive` (the target) then `webhook/list` |
 | Go through captured webhooks one at a time, in the order they arrived (each handed out once, even to parallel scripts) | `webhook/pop` (rewind with `webhook/reset`) — recipe 4.4 |
 | Generate a 2FA / authenticator code | `totp/get` |
+| Sign up or sign in with a passkey (WebAuthn) from a script, with no browser | `passkey/register` / `passkey/sign` — recipe 4.21 |
+| Many virtual users signing in with passkeys | `passkey/sign` with passkeys registered once — recipe 4.22 |
+| Check the application refuses a bad passkey response (tampered, replayed, wrong site, cloned key, no user verification) | `passkey/sign` with `corrupt=`, `uv=false` or `counter=` — the table at the end of 3.14 |
+| Use a passkey a script registered in a browser test, or the reverse | `passkey/get` (its `cdp` form) / `passkey/set` — recipe 4.23 |
 | Generate a QR code image | `qr/get` |
 | Record response times and get percentiles | `perf/add` then `perf/stats` |
 | Fail a pipeline if performance is too slow | `perf/assert` |
@@ -996,6 +1005,8 @@ Into your application (its inbound address must be on the allow-list):
 ```
 GET {BASE_URL}/mail/send?from=qa@{MAIL_DOMAIN}&to=support@yourapp.example&subject=Test%20case&body=Please%20help
 ```
+
+The allow-list is set by whoever deployed this service and cannot be changed through the API. A 403 lists what is allowed now; if your application's address is not there, ask the operator to add it. A **502** (`SES refused the message`) for an allowed address usually means this deployment's email account is still in the SES sandbox and that address is not verified: that is also the operator's to fix, not something a retry will change.
 
 With a 2 MB generated attachment:
 ```
@@ -2171,7 +2182,7 @@ GET {BASE_URL}/health/get
 Response (200):
 ```json
 {
-  "version": "1.3.0", "build": "20261120.0412", "commit": "a3f9c2e", "deployedTime": 1795672320,
+  "version": "1.4.0", "build": "20261120.0412", "commit": "a3f9c2e", "deployedTime": 1795672320,
   "region": "us-west-1", "baseUrl": "{BASE_URL}", "mailDomain": "{MAIL_DOMAIN}",
   "services": ["lists", "names", "lock", "mail", "sms", "webhook", "totp", "qr", "perf", "recon", "voice", "health", "trace"],
   "checkUrl": "{BASE_URL}/health/check",
@@ -2199,7 +2210,7 @@ Response (200):
 ```json
 {
   "status": "ok",
-  "version": "1.3.0", "build": "20261120.0412", "commit": "a3f9c2e", "deployedTime": 1795672320,
+  "version": "1.4.0", "build": "20261120.0412", "commit": "a3f9c2e", "deployedTime": 1795672320,
   "region": "us-west-1", "checkedTime": 1795680001, "ageSeconds": 12, "cached": true, "elapsedMs": 6140,
   "summary": "11 of 11 probes passed",
   "services": {
@@ -2262,7 +2273,147 @@ Response (200, too early — NOT an error): `{ "traceId": "…", "pending": true
 
 ---
 
-### 3.14 Discovery documents
+### 3.14 `passkey` — sign up and sign in with passkeys (WebAuthn) from a script
+
+**Concept.** In a passkey login the browser asks an **authenticator** (the phone, laptop or security key that holds the passkey) to sign a challenge from the application. A browser test can use the browser's own virtual authenticator. A script that only speaks HTTP (LoadRunner, k6, JMeter, Postman, curl, code you are writing) has no authenticator, so it cannot get past a passkey login. **This service is that authenticator.** Your script still plays the browser:
+
+1. Ask the application to begin (its "registration options" or "authentication options" endpoint). It answers with JSON options containing a `challenge`.
+2. Pass those options to `passkey/register` (sign-up) or `passkey/sign` (sign-in).
+3. Post the `credential` that comes back to the application's "finish" endpoint, unchanged.
+
+Passkeys are kept under your `key` (each with its private key) until 30 days after their last use, so a passkey registered in one run can sign in in later runs.
+
+**Only the deployment's own test sites.** This deployment acts as an authenticator only for the relying-party ids (domains) listed in `rpIds` at `GET {BASE_URL}/passkey`, their subdomains, and `localhost`. Anything else is **403** with the `allowed` list. The domain is inside every signature, so nothing this service produces works on any other site. To test another domain, deploy your own copy of the API.
+
+**Getting the options here.** Server libraries hand out the options in the standard WebAuthn JSON form (SimpleWebAuthn, py_webauthn, java-webauthn-server, .NET Fido2, webauthn4j…): binary values such as `challenge`, `user.id` and credential ids are base64url strings. Pass that object as it is — bare, or wrapped as `{"publicKey": {…}}`. **POST it as the request body** (easiest), or base64 it into `options64=` for a GET. If the application wraps the options in something else (for example `{"options": {…}, "session": "…"}`), pass only the options object and keep the rest for the finish call. Without options, `rpid`, `challenge` and (for registration) `user` are enough.
+
+**Synced or device-bound.** By default a passkey behaves like a synced one (iCloud Keychain, Google Password Manager): flagged as backed up, and its signature counter is always 0. `synced=false` makes it device-bound (a security key, Windows Hello): no backup flags, and the counter goes up by one at every sign-in — needed to test clone detection.
+
+#### `passkey/register` (GET or POST) — create a passkey
+
+| Param | Required | Meaning |
+|---|---|---|
+| `key` | * | Namespace that holds the passkeys. Use a random one (`lists/codes`): anyone who knows it can sign in with them |
+| POST body or `options64` | | The creation options the application returned (see above) |
+| `rpid` | | Relying-party id. Default: `rp.id` from the options, else the host of `origin` |
+| `origin` | | The page's origin, as the browser would report it: `scheme://host[:port]`. Default `https://<rpid>` (`http://localhost` for localhost). **Set it when the application's pages are on a subdomain**, e.g. `https://medicalcentre.testthis.now` |
+| `challenge` | | Base64url. Default: from the options |
+| `user` | | Name to file the passkey under. Default `user.name` from the options |
+| `userid` | | The user handle, base64url. Default `user.id` from the options, else random |
+| `alg` | | `es256` (default), `eddsa` or `rs256`. Default: the first one the options' `pubKeyCredParams` offers. `rs256` takes about a second |
+| `uv` | | User verified (biometric/PIN). Default `true` |
+| `synced` | | Default `true` (see above) |
+| `discoverable` | | Usable for sign-in without a user name. Default `true` |
+| `corrupt` | | Negative test, see below: `challenge`, `rpid`, `type`, `flags`. A corrupted credential is not kept |
+| `format` | | `json` (default) or `credential`: the response body is **only** the credential, ready to post |
+
+POST (what a script normally does):
+```
+POST {BASE_URL}/passkey/register?key=run-7Q2K9ZX4M1&origin=https://medicalcentre.testthis.now
+Content-Type: application/json
+
+{"challenge":"kQ3n0x5gZbKkF0mSx2a4Rw","rp":{"id":"testthis.now","name":"MedicalCentre"},
+ "user":{"id":"dWlkLWFubg","name":"ann@example.com","displayName":"Ann"},
+ "pubKeyCredParams":[{"type":"public-key","alg":-7},{"type":"public-key","alg":-257}],
+ "authenticatorSelection":{"residentKey":"required","userVerification":"required"}}
+```
+
+GET without options:
+```
+GET {BASE_URL}/passkey/register?key=run-7Q2K9ZX4M1&user=ann@example.com&rpid=testthis.now&challenge=kQ3n0x5gZbKkF0mSx2a4Rw
+```
+
+Response (200, shortened):
+```json
+{
+  "key": "run-7Q2K9ZX4M1", "user": "ann@example.com", "userId": "dWlkLWFubg",
+  "credentialId": "q5Y0mWb9Vj2r8sJX1o4m2A", "rpId": "testthis.now",
+  "origin": "https://medicalcentre.testthis.now", "alg": "es256", "coseAlg": -7,
+  "uv": true, "synced": true, "discoverable": true, "signCount": 0,
+  "saved": true, "createdTime": 1765280000, "corrupt": null, "warnings": [],
+  "credential": {
+    "id": "q5Y0mWb9Vj2r8sJX1o4m2A", "rawId": "q5Y0mWb9Vj2r8sJX1o4m2A", "type": "public-key",
+    "authenticatorAttachment": "platform",
+    "response": { "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIi…",
+                  "attestationObject": "o2NmbXRkbm9uZWdhdHRTdG10oGhhdXRoRGF0YV…",
+                  "authenticatorData": "…", "transports": ["hybrid", "internal"],
+                  "publicKeyAlgorithm": -7, "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE…" },
+    "clientExtensionResults": {}
+  }
+}
+```
+
+Post `credential` to the application's finish-registration endpoint. Attestation is `none` (no device model is claimed); an application that demands a specific authenticator model will refuse it. Read `warnings`: it says when you forced an algorithm the options did not offer. **409** when the options' `excludeCredentials` names a passkey this key already holds (a real authenticator refuses too) or when the key already holds 100 passkeys.
+
+#### `passkey/sign` (GET or POST) — sign in with a passkey
+
+| Param | Required | Meaning |
+|---|---|---|
+| `key` | * | Where the passkey is kept |
+| POST body or `options64` | | The authentication options the application returned |
+| `rpid`, `origin`, `challenge` | | As for `register` (`rpid` default: `rpId` from the options) |
+| `user` | | Choose the passkey registered for this user name |
+| `credentialid` | | Choose this passkey exactly |
+| `uv` | | Default `true` |
+| `counter` | | Report this signature counter instead of the next one — a clone-detection test |
+| `corrupt` | | Negative test: `signature`, `challenge`, `rpid`, `type`, `flags` |
+| `format` | | `json` (default) or `credential` |
+
+The passkey is chosen the way a browser would: from the options' `allowCredentials` if it lists any, otherwise from the key's discoverable passkeys for that rpId (a "usernameless" sign-in). `user` or `credentialid` narrows the choice. **404** when no passkey fits; **409** with `candidates` when several do — add `user` or `credentialid`.
+
+```
+POST {BASE_URL}/passkey/sign?key=run-7Q2K9ZX4M1&origin=https://medicalcentre.testthis.now
+Content-Type: application/json
+
+{"challenge":"Zr2u8yQ0q1mXx3VvYtB5aw","rpId":"testthis.now","userVerification":"required",
+ "allowCredentials":[{"type":"public-key","id":"q5Y0mWb9Vj2r8sJX1o4m2A"}]}
+```
+
+Response (200, shortened): `credentialId`, `user`, `signCount`, `warnings`, and `credential` with `response.clientDataJSON`, `authenticatorData`, `signature` and `userHandle` (the `user.id` given at registration). Post `credential` to the application's finish-sign-in endpoint.
+
+#### `passkey/list` — the passkeys a key holds
+
+`key`*, optional `user`, `rpid`. Returns `count` and `credentials[]` (`credentialId`, `user`, `userId`, `rpId`, `alg`, `synced`, `discoverable`, `signCount`, `createdTime`, `lastUsedTime`). No keys.
+
+#### `passkey/get` — one passkey, with its private key
+
+`key`*, `credentialid`*. Everything in `list`, plus the public key (`publicKeyJwk`, `publicKeyPem`, `publicKeyCose`), the private key (`privateKey`: PKCS#8 in standard base64; `privateKeyPem`), and `cdp`: a Chrome DevTools Protocol `WebAuthn.Credential` you can pass to `WebAuthn.addCredential`, so a browser test can sign in with a passkey a script registered (recipe 4.23). 404 if there is no such passkey.
+
+#### `passkey/set` — import a passkey made elsewhere
+
+`key`*, `user`*, `credentialid`* (base64url), `rpid`*, `privatekey64`* (PKCS#8 in base64, or PEM text in base64); optional `userid`, `counter` (default 0), `synced`, `discoverable`. Use it to bring in a passkey a browser test created (read it with CDP `WebAuthn.getCredentials`), so scripts can sign in with it. P-256, Ed25519 and RSA keys. Overwrites a passkey with the same `credentialid`.
+
+#### `passkey/delete` — delete one passkey
+
+`key`*, `credentialid`*. As if the user removed it from their device. `deleted: false` (200) if it was not there.
+
+#### `passkey/clear` — delete every passkey under a key
+
+`key`*. Returns `deleted` (a count).
+
+#### Negative tests: what the application must refuse
+
+| The application should reject… | How to make one |
+|---|---|
+| A response to a different challenge | `corrupt=challenge` |
+| A tampered signature | `passkey/sign?…&corrupt=signature` |
+| A response made for another site | `corrupt=rpid` |
+| A response from the wrong page | `origin=https://evil.example.net` |
+| A registration response used to sign in (or the reverse) | `corrupt=type` |
+| A sign-in without user verification, where the application requires it | `uv=false` |
+| A response without user presence | `corrupt=flags` |
+| The same sign-in posted twice (replay) | Post the same `credential` to the finish endpoint a second time |
+| A cloned authenticator | Register with `synced=false`, sign in twice, then `passkey/sign?…&counter=1` |
+| A passkey the application never registered | `passkey/register`, do **not** post it to the application, then `passkey/sign?…&credentialid=<its id>` |
+| An algorithm it did not offer | `passkey/register?…&alg=rs256` when the options offer only -7 |
+
+Every corruption still returns 200 (with a `warnings` entry): the test is whether the **application** refuses it.
+
+Note: as everywhere in this API, `user` is often an email address. If it contains `+`, send it as `%2B`.
+
+---
+
+### 3.15 Discovery documents
 
 | URL | What |
 |---|---|
@@ -2772,15 +2923,88 @@ A system sends a text for each ticket that shows only the last 4 digits of its n
 * Two tickets sharing `1262` with one text arriving is `short` by 1 — never `matched`. With both texts it is `reconciledByCount`.
 * The candidates are the most that can be said: the text does not say which ticket it was for.
 
+### 4.21 Sign up and sign in with a passkey, from a script
+
+The application has four endpoints (names vary): begin/finish registration and begin/finish sign-in. The script is the browser; `passkey` is the authenticator.
+
+```
+SIGN-UP
+1. POST <app>/passkey/register/begin  {"username": "ann@example.com"}
+      → the creation options JSON (keep any session cookie or id it also returns)
+2. POST {BASE_URL}/passkey/register?key=<runkey>&origin=<the app's page origin>&format=credential
+      body: the options JSON from step 1, unchanged
+      → the credential JSON
+3. POST <app>/passkey/register/finish   body: the credential from step 2 (plus whatever the app wraps it in)
+      → the application stores the passkey
+
+SIGN-IN (any later run, same <runkey>)
+4. POST <app>/passkey/login/begin  → the request options JSON
+5. POST {BASE_URL}/passkey/sign?key=<runkey>&origin=<the app's page origin>&format=credential
+      body: the options from step 4 → the credential
+6. POST <app>/passkey/login/finish  body: the credential → signed in
+```
+
+* `format=credential` makes the response body exactly the JSON to post, so a load-test tool can save the whole body and send it on without parsing it.
+* `origin` must be what the application expects to see (its own page's origin, e.g. `https://medicalcentre.testthis.now`), or it will refuse every response.
+* Without `format=credential`, read `credential` from the JSON response — and `credentialId`, which identifies the passkey in later calls.
+
+### 4.22 Passkey sign-ins under load
+
+Register once, sign in many times. Registration is the slow, stateful part; sign-in is one helper call between the application's begin and finish.
+
+```
+INITIATION (once per cycle — recipe 4.12)
+1. For each test user: sign up as in recipe 4.21 steps 1-3, with key=<ns>_passkeys
+2. lists/push?key=<ns>_users&user=<name>&credentialid=<credentialId from step 1>
+
+EACH ITERATION (any virtual user)
+3. lists/cyclepop?key=<ns>_users → user, credentialid
+4. App begin sign-in → options
+5. POST passkey/sign?key=<ns>_passkeys&credentialid=<credentialid>&format=credential   (body: options)
+6. App finish sign-in
+```
+
+* Keep step 5 outside the transaction you measure: it is a round trip to this API, not part of the application's response time. Record it with `perf/add` if you want to know what it cost.
+* Synced passkeys (the default) do not use the counter, so several virtual users may sign in with the same passkey at once. With `synced=false`, signing in with one passkey from two virtual users at the same moment is like two devices sharing a key: the application may see the counter go backwards and refuse one. Give each virtual user its own passkey (`cyclepop` with enough records), or keep the default.
+* `es256` is the fastest algorithm; `rs256` registration takes about a second per passkey.
+
+### 4.23 A browser test and a script sharing one passkey
+
+```
+SCRIPT REGISTERED IT, BROWSER SIGNS IN
+1. passkey/get?key=<runkey>&credentialid=<id>  → cdp
+2. In the browser test (Chrome/Playwright, via a CDP session):
+     WebAuthn.enable
+     WebAuthn.addVirtualAuthenticator {protocol: "ctap2", transport: "internal",
+         hasResidentKey: true, hasUserVerification: true, isUserVerified: true}
+     WebAuthn.addCredential {authenticatorId, credential: <cdp from step 1>}
+3. Click "Sign in with a passkey": the browser signs with the same key
+
+BROWSER REGISTERED IT, SCRIPT SIGNS IN
+1. After the UI sign-up: WebAuthn.getCredentials {authenticatorId} → credentials[0]
+2. passkey/set?key=<runkey>&user=<name>&rpid=<rpId>
+     &credentialid=<credentialId, base64 is fine>&privatekey64=<privateKey>&userid=<userHandle>
+     &counter=<signCount>
+3. passkey/sign as in recipe 4.21
+```
+
+* Selenium has the same through its virtual authenticator API (`Credential.createResidentCredential` takes the id, rpId, PKCS#8 private key, user handle and counter that `passkey/get` returns).
+
 ## 5. Errors and troubleshooting
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
 | 404 with a list of actions in the body | Wrong action name | Use one of the listed actions |
 | 404 on `vars/get`, `totp/get`, `attachments/get` | The named thing does not exist | Check `key`/`name`/`user`/`ref`; create it first |
+| 403 from `passkey/register` or `passkey/sign` with an `allowed` list | The relying party (the application's domain) is not one this deployment signs for | Use a listed domain, or deploy your own copy of the API with `PasskeyRpIds` set |
+| 404 from `passkey/sign` (`No passkey under this key fits`) | Wrong `key`, the passkey expired (30 days unused) or was deleted, or `allowCredentials` names a passkey this key does not hold | `passkey/list?key=…`; register again |
+| 409 from `passkey/sign` with `candidates` | Several passkeys under the key fit a usernameless sign-in | Add `user=` or `credentialid=` |
+| The application rejects every `passkey` credential | The `origin` is not the one it expects (most often: its pages are on a subdomain), or it requires attestation or particular authenticator models | Pass `origin=https://<the app's page host>`; attestation is always `none` |
+| The application says the counter went backwards | Two virtual users signed in with the same device-bound (`synced=false`) passkey at once | Keep the default `synced=true`, or give each virtual user its own passkey |
 | 400 `error` mentions a parameter | Missing or malformed parameter | Read `hint`; check spelling; check required `*` params |
 | 400 about `key` | Invalid characters, or starts with the wrong character | Letters, digits, `. _ - : @ + =` only; start with letter/digit/`+`; `+` as `%2B` |
 | 403 from `mail/send` | `from` not at `{MAIL_DOMAIN}`, or `to` not allowed | Send from `@{MAIL_DOMAIN}`; send to `@{MAIL_DOMAIN}` or an allow-listed address (the body lists them) |
+| 502 from `mail/send` (`SES refused the message`) to an allow-listed address | The deployment's SES account is still in the sandbox and that address is not verified | Not fixable from the test: ask the operator. Sends to `@{MAIL_DOMAIN}` still work |
 | 403 from `sms/send` | Number is not a registered handset | Use the `mockUrl` in the response (`sms/mocksend`) |
 | 429 from `sms/send` or `sms/mocksend` | Sent again too soon to the same number | Wait `retryAfterSeconds` |
 | 422 `passwordRequired` / `passwordIncorrect` | Protected PDF | Pass `password` or `password64` |
@@ -2897,6 +3121,9 @@ A system sends a text for each ticket that shows only the last 4 digits of its n
 * **Processing lag** — in `recon`, the time from a key's first expectation to the confirmation that pairs it (`latencyMs`).
 * **Utterance** — one piece of generated speech from `voice/say`, stored under its `ref`. The same request is always the same utterance.
 * **Tag** — a direction in square brackets inside `voice/say` text, e.g. `[anxious]` or `[pause]`. Never spoken.
+* **Passkey** — a key pair held by an authenticator for one site (relying party) and one user; the application keeps only the public key. `passkey` holds the private key for your script.
+* **Relying party (rpId)** — the site a passkey belongs to, named by a domain (`testthis.now`). A passkey for one rpId is useless on any other.
+* **Discoverable passkey** — one the authenticator can offer without being told the user name (a usernameless sign-in).
 * **Registered handset** — a real phone running the capture app, able to receive real texts and post them to `sms/receive`.
 * **Mocked** — an SMS that was simulated with `sms/mocksend` rather than received by a handset.
 * **Epoch seconds** — whole seconds since 1970-01-01 UTC. `1760054400` is 2025-10-10 00:00:00 UTC. Not milliseconds.

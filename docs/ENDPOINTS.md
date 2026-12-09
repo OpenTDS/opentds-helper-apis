@@ -88,6 +88,24 @@ the pre-v1 names, for anyone porting a script.
 | `totp/set` | `key`*, `user`*, `secret`*, `digits`, `period`, `algorithm` | `/totp/savesecret` |
 | `totp/get` | `key`* + `user`*, or `secret` (stateless); `digits`, `period`, `algorithm` with `secret`; `time` (codes for that moment, UTC epoch seconds) | `/totp/getcode` |
 
+## passkey — a software authenticator for passkey (WebAuthn) sign-up and sign-in
+
+New in v1 (no pre-v1 equivalent). The script plays the browser: it passes the options the
+application under test returned from its "begin" step, and posts the `credential` it gets back to
+the "finish" step. Only relying parties on the deployment's allow-list (`PasskeyRpIds`, each with
+its subdomains, plus `localhost`) are signed for: any other is a 403. A passkey is kept 30 days
+after its last use; at most 100 per key.
+
+| v1 | Params |
+|---|---|
+| `passkey/register` (+POST; body = the creation options JSON) | `key`*, `options64` (GET), `rpid`, `origin`, `challenge`, `user`, `userid`, `alg` (`es256` \| `eddsa` \| `rs256`), `uv`, `synced` (default true: BE/BS flags, counter 0), `discoverable`, `corrupt` (`challenge` \| `rpid` \| `type` \| `flags`), `format` (`json` \| `credential`) |
+| `passkey/sign` (+POST; body = the request options JSON) | `key`*, `options64` (GET), `rpid`, `origin`, `challenge`, `user`, `credentialid`, `uv`, `counter`, `corrupt` (`signature` \| `challenge` \| `rpid` \| `type` \| `flags`), `format` |
+| `passkey/list` | `key`*, `user`, `rpid` |
+| `passkey/get` | `key`*, `credentialid`* — with the private key (PKCS#8) and a CDP `WebAuthn.Credential` |
+| `passkey/set` | `key`*, `user`*, `credentialid`*, `rpid`*, `privatekey64`*, `userid`, `counter`, `synced`, `discoverable` |
+| `passkey/delete` | `key`*, `credentialid`* |
+| `passkey/clear` | `key`* |
+
 ## qr — QR codes
 
 | v1 | Params | Old |

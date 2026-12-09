@@ -40,6 +40,7 @@ locals {
     voice   = "voice"
     webhook = "webhook"
     totp    = "totp"
+    passkey = "passkey"
     qr      = "qr"
     perf    = "perf"
     recon   = "recon"

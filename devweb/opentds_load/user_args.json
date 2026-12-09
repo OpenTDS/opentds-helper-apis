@@ -1,0 +1,11 @@
+{
+  "baseUrl": "https://api.opentdstest.com/v1",
+  "runId": "otds-break-01",
+  "thinkTime": 0,
+  "longPollSeconds": 5,
+  "pdfKb": 40,
+  "includeAttachments": true,
+  "includeVoice": true,
+  "includeTrace": true,
+  "logFailures": true
+}

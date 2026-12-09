@@ -113,9 +113,16 @@ Comma-separated strings became lists.
 | `DmarcPolicy` | `dmarc_policy` |
 | `EmailSendAllowedTo`, `EmailSendAllowedDomains` | `email_send_allowed_to`, `email_send_allowed_domains` (lists) |
 | `ThrottleRateLimit`, `ThrottleBurstLimit`, `WebhookRetentionDays` | `throttle_rate_limit`, `throttle_burst_limit`, `webhook_retention_days` |
+| `PasskeyRpIds`, `PasskeyRetentionDays` | `passkey_rp_ids` (list), `passkey_retention_days` |
 | `SmsDeviceKeys` | `sms_device_keys` (list, sensitive) + `generate_sms_device_key` |
 | `SmsSendAllowedNumbers`, `SmsRegion`, `SmsSendIntervalSeconds` | `sms_send_allowed_numbers` (list), `sms_region`, `sms_send_interval_seconds` |
 | `VoiceRegion`, `VoiceName`, `VoiceEngine`, `VoiceDailyCharacters`, `VoiceLanguage`, `VoiceDailyListenSeconds` | `voice_region`, `voice_name`, `voice_engine`, `voice_daily_characters`, `voice_language`, `voice_daily_listen_seconds` |
+
+To let `mail/send` reach an application's inbox, add the address to
+`email_send_allowed_to` (or a domain to `email_send_allowed_domains`) and
+apply. The list you set replaces the old one. While SES is in the sandbox,
+the address must also be verified; see "Letting `mail/send` reach your
+application's inbox" in the [main README](../README.md).
 
 Variables that are new in Terraform:
 

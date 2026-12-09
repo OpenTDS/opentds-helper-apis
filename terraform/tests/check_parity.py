@@ -87,21 +87,21 @@ def s(x):
 FN = {  # CFN function logical id -> TF functions key
     'ListsFunction': 'lists', 'ListsWorkerFunction': 'lists_worker', 'MailFunction': 'mail',
     'MailInboxFunction': 'mail_inbox', 'MailReceiveFunction': 'mail_receive',
-    'WebhookFunction': 'webhook', 'TotpFunction': 'totp', 'LockFunction': 'lock',
+    'WebhookFunction': 'webhook', 'TotpFunction': 'totp', 'PasskeyFunction': 'passkey', 'LockFunction': 'lock',
     'PerfFunction': 'perf', 'ReconFunction': 'recon', 'SmsFunction': 'sms', 'VoiceFunction': 'voice',
     'NamesFunction': 'names', 'QrFunction': 'qr',
     'DiscoveryFunction': 'discovery', 'HealthFunction': 'health', 'TraceFunction': 'trace',
 }
 ROLE = {
     'ListsRole': 'lists', 'ListsWorkerRole': 'lists_worker', 'MailRole': 'mail',
-    'MailReceiveRole': 'mail_receive', 'WebhookRole': 'webhook', 'TotpRole': 'totp',
+    'MailReceiveRole': 'mail_receive', 'WebhookRole': 'webhook', 'TotpRole': 'totp', 'PasskeyRole': 'passkey',
     'LockRole': 'lock', 'PerfRole': 'perf', 'ReconRole': 'recon', 'SmsRole': 'sms', 'VoiceRole': 'voice',
     'StatelessRole': 'stateless', 'HealthRole': 'health', 'TraceRole': 'trace',
 }
 TABLE = {
     'ListsTable': 'lists', 'ListsVarsTable': 'lists_vars', 'ListsCountersTable': 'lists_counters',
     'ListsCleanupTable': 'lists_cleanup', 'MailTable': 'mail', 'WebhookTable': 'webhook',
-    'TotpTable': 'totp', 'PerfTable': 'perf', 'ReconTable': 'recon', 'SmsTable': 'sms', 'LockTable': 'lock',
+    'TotpTable': 'totp', 'PasskeyTable': 'passkey', 'PerfTable': 'perf', 'ReconTable': 'recon', 'SmsTable': 'sms', 'LockTable': 'lock',
     'VoiceTable': 'voice', 'HealthTable': 'health',
 }
 BUCKET = {'ListsImportBucket': 'imports', 'MailAttachmentBucket': 'attachments',
@@ -116,6 +116,8 @@ PARAM_VAR = {
     'SmsSendAllowedNumbers': 'join(",", var.sms_send_allowed_numbers)',
     'SmsRegion': 'var.sms_region',
     'SmsSendIntervalSeconds': 'tostring(var.sms_send_interval_seconds)',
+    'PasskeyRpIds': 'join(",", var.passkey_rp_ids)',
+    'PasskeyRetentionDays': 'tostring(var.passkey_retention_days)',
     'VoiceRegion': 'var.voice_region',
     'VoiceName': 'var.voice_name',
     'VoiceEngine': 'var.voice_engine',

@@ -1,0 +1,12 @@
+# DevWeb scenario (OpenText Performance Engineering for Developers / load mode).
+# All times in seconds. In LoadRunner Professional, Enterprise or Cloud, set the
+# Vusers and ramp-up in the scenario instead (this script is built for a
+# gradual ramp until response times climb or errors appear).
+vusers: 5
+pacing:
+  type: delay
+  mode: fixed
+  value: 0
+rampUp: 60
+duration: 600
+tearDown: 0

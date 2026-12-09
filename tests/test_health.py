@@ -1,6 +1,6 @@
 """Tests for the build stamp (X-Build, version.json, the /v1 index) and the health
 service: health/get, and health/check end to end with its probes answered by the
-real service code where it is Python (lock, names, qr, totp, webhook, perf, recon, under
+real service code where it is Python (lock, names, qr, totp, passkey, webhook, perf, recon, under
 moto) and by small fakes for the rest (lists is Node; mail, sms, voice need SES,
 SNS and Polly).
 """
@@ -24,13 +24,15 @@ for k, v in (('LOCK_TABLE', 'test-lock'), ('PERF_TABLE', 'test-perf'),
     os.environ.setdefault(k, v)
 # webhook and totp read their table name once, at import. If this file is the first
 # to import them, they must get the names tests/test_webhook_totp.py expects.
-os.environ.update({'WEBHOOK_TABLE': 'test-webhook', 'TOTP_TABLE': 'test-totp'})
+os.environ.update({'WEBHOOK_TABLE': 'test-webhook', 'TOTP_TABLE': 'test-totp',
+                   'PASSKEY_TABLE': 'test-passkey'})
 
 import common     # noqa: E402
 import discovery  # noqa: E402
 import health     # noqa: E402
 import lock       # noqa: E402
 import names      # noqa: E402
+import passkey    # noqa: E402
 import perf       # noqa: E402
 import qr         # noqa: E402
 import recon      # noqa: E402
@@ -56,6 +58,7 @@ def aws(monkeypatch):
     # Other test files set these first (some to 'unused'): pin this file's own.
     monkeypatch.setattr(webhook, 'TABLE', 'health-test-webhook')
     monkeypatch.setattr(totp, 'TABLE', 'health-test-totp')
+    monkeypatch.setattr(passkey, 'TABLE', 'health-test-passkey')
     monkeypatch.setattr(health, 'TABLE', 'health-test-health')
     monkeypatch.setattr(health, 'MAIL_DOMAIN', 'example.com')
     monkeypatch.setenv('LOCK_TABLE', 'health-test-lock')
@@ -65,7 +68,7 @@ def aws(monkeypatch):
     # batches write to the same groups, so write them one at a time here.
     monkeypatch.setattr(recon, 'WRITERS', 1)
     with mock_aws():
-        for mod, attr in ((webhook, '_table'), (totp, '_table'), (health, '_table'),
+        for mod, attr in ((webhook, '_table'), (totp, '_table'), (passkey, '_table'), (health, '_table'),
                           (health, '_lambda'), (lock, '_ddb'), (perf, '_tbl'), (perf, '_res')):
             if hasattr(mod, attr):
                 monkeypatch.setattr(mod, attr, None)
@@ -81,6 +84,7 @@ def aws(monkeypatch):
                            AttributeDefinitions=attrs, KeySchema=keys)
         table(webhook.TABLE, 'key', 'seq')
         table(totp.TABLE, 'key', 'user')
+        table(passkey.TABLE, 'key', 'cred')
         table(os.environ['LOCK_TABLE'], 'LockKey')
         table(os.environ['PERF_TABLE'], 'PK', 'SK')
         recon._reset()
@@ -117,7 +121,7 @@ class FakeApi:
     """Answers health's HTTP calls: Python services in-process, the rest faked."""
 
     IN_PROCESS = {'lock': lock, 'names': names, 'qr': qr, 'totp': totp, 'webhook': webhook,
-                  'perf': perf, 'recon': recon}
+                  'perf': perf, 'recon': recon, 'passkey': passkey}
 
     def __init__(self):
         self.lists, self.vars, self.counters, self.mail, self.sms = {}, {}, {}, {}, {}
@@ -332,7 +336,7 @@ def test_check_all_ok_then_cached(api):
     assert set(b['services']) == set(health.PROBES)
     assert all(p['status'] == 'ok' and p['build'] == BUILD for p in b['services'].values())
     assert b['cached'] is False and b['buildMismatch'] == [] and b['functionsChecked'] == 2
-    assert b['summary'] == '11 of 11 probes passed' and b['build'] == BUILD
+    assert b['summary'] == '12 of 12 probes passed' and b['build'] == BUILD
     assert 'namespace' not in json.dumps(b) and 'health-' not in json.dumps(b)
     # The probes leave nothing behind in the lists or mail fakes.
     assert all(not v for v in api.lists.values())

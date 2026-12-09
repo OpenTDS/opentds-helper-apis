@@ -15,7 +15,7 @@ case-insensitive.
 ```
 {BASE}/recon/expect?key=run42&value=jane.doe@example.com&ignorecase=true   # submitted (first write fixes ignorecase)
 {BASE}/recon/expect?key=run42&value=ORD-1001&amount=120.00                 # with a field to check
-{BASE}/recon/expect?key=sms42&value=609829094&suffix=4                      # full id, matched on its last 4
+{BASE}/recon/expect?key=sms42&value=209829094&suffix=4                      # full id, matched on its last 4
 POST {BASE}/recon/expect?key=run42        (body: one value per line, CSV with a value column, or JSON)
 {BASE}/recon/confirm?key=run42&value=jane.doe@example.com                  # seen processed
 {BASE}/recon/confirm?key=run42&value=ORD-1001&amount=125.00&perfkey=run42.lag

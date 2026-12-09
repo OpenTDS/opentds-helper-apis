@@ -31,7 +31,7 @@
       "schema": {
        "type": "string"
       },
-      "example": "609829094"
+      "example": "209829094"
      },
      {
       "name": "value64",
@@ -58,7 +58,7 @@
       "name": "suffix",
       "in": "query",
       "required": false,
-      "description": "Match on the last N characters (0-64) instead of the whole value, so the expected side can send full values (609829094) and the confirmed side masked ones (xxxxx9094 or 9094). The values given are kept as candidates. The FIRST write to a key fixes this; a later write that asks for another N is a 400. Default 0: whole values.",
+      "description": "Match on the last N characters (0-64) instead of the whole value, so the expected side can send full values (209829094) and the confirmed side masked ones (xxxxx9094 or 9094). The values given are kept as candidates. The FIRST write to a key fixes this; a later write that asks for another N is a 400. Default 0: whole values.",
       "schema": {
        "type": "integer",
        "minimum": 0,
@@ -239,7 +239,7 @@
       "schema": {
        "type": "string"
       },
-      "example": "609829094"
+      "example": "209829094"
      },
      {
       "name": "value64",
@@ -266,7 +266,7 @@
       "name": "suffix",
       "in": "query",
       "required": false,
-      "description": "Match on the last N characters (0-64) instead of the whole value, so the expected side can send full values (609829094) and the confirmed side masked ones (xxxxx9094 or 9094). The values given are kept as candidates. The FIRST write to a key fixes this; a later write that asks for another N is a 400. Default 0: whole values.",
+      "description": "Match on the last N characters (0-64) instead of the whole value, so the expected side can send full values (209829094) and the confirmed side masked ones (xxxxx9094 or 9094). The values given are kept as candidates. The FIRST write to a key fixes this; a later write that asks for another N is a 400. Default 0: whole values.",
       "schema": {
        "type": "integer",
        "minimum": 0,
@@ -541,7 +541,7 @@
       "schema": {
        "type": "string"
       },
-      "example": "609829094"
+      "example": "209829094"
      },
      {
       "name": "value64",
@@ -568,7 +568,7 @@
       "name": "suffix",
       "in": "query",
       "required": false,
-      "description": "Match on the last N characters (0-64) instead of the whole value, so the expected side can send full values (609829094) and the confirmed side masked ones (xxxxx9094 or 9094). The values given are kept as candidates. The FIRST write to a key fixes this; a later write that asks for another N is a 400. Default 0: whole values.",
+      "description": "Match on the last N characters (0-64) instead of the whole value, so the expected side can send full values (209829094) and the confirmed side masked ones (xxxxx9094 or 9094). The values given are kept as candidates. The FIRST write to a key fixes this; a later write that asks for another N is a 400. Default 0: whole values.",
       "schema": {
        "type": "integer",
        "minimum": 0,
@@ -749,7 +749,7 @@
       "schema": {
        "type": "string"
       },
-      "example": "609829094"
+      "example": "209829094"
      },
      {
       "name": "value64",
@@ -776,7 +776,7 @@
       "name": "suffix",
       "in": "query",
       "required": false,
-      "description": "Match on the last N characters (0-64) instead of the whole value, so the expected side can send full values (609829094) and the confirmed side masked ones (xxxxx9094 or 9094). The values given are kept as candidates. The FIRST write to a key fixes this; a later write that asks for another N is a 400. Default 0: whole values.",
+      "description": "Match on the last N characters (0-64) instead of the whole value, so the expected side can send full values (209829094) and the confirmed side masked ones (xxxxx9094 or 9094). The values given are kept as candidates. The FIRST write to a key fixes this; a later write that asks for another N is a 400. Default 0: whole values.",
       "schema": {
        "type": "integer",
        "minimum": 0,
@@ -2137,9 +2137,9 @@
            "confirmed": 2,
            "shortBy": 1,
            "candidates": [
-            "609857377",
-            "609887377",
-            "609937377"
+            "209857377",
+            "209887377",
+            "209937377"
            ],
            "confirmedValues": [
             "xxxxx7377"
@@ -2343,7 +2343,7 @@
           "confirmed": 0,
           "shortBy": 1,
           "candidates": [
-           "609850661"
+           "209850661"
           ],
           "expectedTime": 1795680000,
           "checks": 2

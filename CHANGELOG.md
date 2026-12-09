@@ -5,6 +5,31 @@ All notable changes to this project are recorded here. Versions follow
 version (`/v1`), so a breaking API change would be a new `/v2`, never a change
 to `/v1`.
 
+## 1.4.0 - 2026-12-10
+
+### New service
+
+- `passkey`: a software WebAuthn authenticator, so scripts can register passkeys
+  and sign in with them (ES256, EdDSA, RS256). It covers negative tests (tampered
+  signature, wrong site, cloned key, no user verification) and returns keys a
+  browser's virtual authenticator can load. It only acts for the relying parties
+  named in the new `-PasskeyRpIds` deploy parameter (`passkey_rp_ids` in
+  Terraform), plus localhost; `-PasskeyRetentionDays` sets how long keys are kept.
+
+### Added
+
+- `webhook/pop` takes captured events one at a time, oldest first, and
+  `webhook/reset` rewinds it without deleting anything.
+- `devweb/opentds_load`: a single-script DevWeb load test that exercises every
+  main path of a deployment (no email sending).
+- README: how to let `mail/send` deliver into the inbox of the application under
+  test, including while SES is in the sandbox.
+
+### Changed
+
+- Error messages no longer include AWS ARNs or account ids.
+- The `recon` and `webhook` functions now have 1024 MB of memory.
+
 ## 1.3.0 - 2026-11-23
 
 The API contract version reported by the deployment (`src/version.json`). 1.1 and

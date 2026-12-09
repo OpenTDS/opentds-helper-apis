@@ -39,6 +39,7 @@ locals {
     mail_receive = "${var.name_prefix}-mail-receive"
     webhook      = "${var.name_prefix}-webhook"
     totp         = "${var.name_prefix}-totp"
+    passkey      = "${var.name_prefix}-passkey"
     lock         = "${var.name_prefix}-lock"
     perf         = "${var.name_prefix}-perf"
     recon        = "${var.name_prefix}-recon"

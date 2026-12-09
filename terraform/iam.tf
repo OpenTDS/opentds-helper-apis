@@ -120,6 +120,14 @@ locals {
       },
     ]
 
+    passkey = [
+      {
+        Effect   = "Allow"
+        Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:Query", "dynamodb:DeleteItem", "dynamodb:BatchWriteItem"]
+        Resource = [local.t.passkey]
+      },
+    ]
+
     lock = [
       {
         Effect   = "Allow"

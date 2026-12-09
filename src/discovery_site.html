@@ -257,6 +257,19 @@ footer { border-top: 1px solid var(--line); padding: 26px 0 40px; color: var(--m
         </ul>
       </div>
       <div class="card">
+        <h3><code>passkey</code></h3>
+        <p class="muted">A software authenticator: create passkeys and sign in with them from scripts (WebAuthn registration and authentication), with negative tests, for the relying parties on this deployment's allow-list.</p>
+        <ul>
+          <li><code>register</code><span>Create a passkey: answer a registration challenge</span></li>
+          <li><code>sign</code><span>Sign in with a passkey: answer a sign-in challenge</span></li>
+          <li><code>list</code><span>The passkeys a key holds</span></li>
+          <li><code>get</code><span>One passkey, with its public AND private key</span></li>
+          <li><code>set</code><span>Import a passkey made elsewhere</span></li>
+          <li><code>delete</code><span>Delete one passkey</span></li>
+          <li><code>clear</code><span>Delete every passkey under a key</span></li>
+        </ul>
+      </div>
+      <div class="card">
         <h3><code>webhook</code></h3>
         <p class="muted">Capture inbound webhooks from a system under test and read them back: all at once (list, newest first) or one at a time in arrival order (pop).</p>
         <ul>
@@ -365,7 +378,8 @@ footer { border-top: 1px solid var(--line); padding: 26px 0 40px; color: var(--m
         journeys, email verification, multi-factor login, documents and integrations — so they are the natural
         place to put these endpoints to work.</p>
       <p>Script a journey against one of them using <code>mail/pop</code> to catch its emails,
-        <code>totp</code> to answer its MFA prompts, <code>webhook</code> to capture its callbacks and
+        <code>totp</code> to answer its MFA prompts, <code>passkey</code> to sign in with passkeys,
+        <code>webhook</code> to capture its callbacks and
         <code>lists</code> to share test accounts between virtual users. Or give your AI coding assistant the
         guide at <a href="{BASE_URL}/llms.txt">{BASE_URL}/llms.txt</a> and ask it to write the test for you.</p>
     </div>
@@ -698,6 +712,16 @@ footer { border-top: 1px solid var(--line); padding: 26px 0 40px; color: var(--m
           ['Get the current code', 'Also nextCode, previousCode and secondsRemaining.', 'totp/get', function () { return { key: S.key, user: S.user }; }],
           ['Stateless: straight from a secret', 'Nothing is stored.', 'totp/get', function () { return { secret: S.secret }; }],
           ['8-digit codes', '', 'totp/get', function () { return { secret: S.secret, digits: 8 }; }]
+        ] },
+      { id: 'passkey', title: 'passkey', blurb: 'A software authenticator, so a script with no browser can get past a passkey login. Here it signs for localhost (always allowed); against a real application, pass the options its begin step returns (POST them as the body) and post the credential to its finish step.',
+        ex: [
+          ['Register a passkey', 'Answers a registration challenge. credential is what a browser would post to the application.', 'passkey/register', function () { return { key: S.key, user: S.user, rpid: 'localhost', challenge: S.run + 'Rg' }; }],
+          ['Sign in with it', 'A new challenge. signCount stays 0: by default it behaves like a synced passkey.', 'passkey/sign', function () { return { key: S.key, rpid: 'localhost', challenge: S.run + 'Sg' }; }],
+          ['Just the credential', 'format=credential: the whole body is what to post to the application.', 'passkey/sign', function () { return { key: S.key, rpid: 'localhost', challenge: S.run + 'Sg', format: 'credential' }; }],
+          ['A sign-in the application must refuse', 'corrupt=signature flips a byte of the signature.', 'passkey/sign', function () { return { key: S.key, rpid: 'localhost', challenge: S.run + 'Sg', corrupt: 'signature' }; }],
+          ['Another site', 'Refused (403): this deployment signs only for the sites it lists.', 'passkey/register', function () { return { key: S.key, user: S.user, rpid: 'example.com', challenge: S.run + 'Rg' }; }],
+          ['The passkeys this key holds', 'Public details only.', 'passkey/list', function () { return { key: S.key }; }],
+          ['Clear', '', 'passkey/clear', function () { return { key: S.key }; }]
         ] },
       { id: 'webhook', title: 'webhook', blurb: 'Give a system under test this receive URL, then read back what it sent. Open the waiting list call first, then the receive call within 20 s.',
         ex: [

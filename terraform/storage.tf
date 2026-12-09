@@ -15,6 +15,7 @@ locals {
     mail           = { hash = ["EmailAddress", "S"], range = ["Serial", "N"], ttl = null }
     webhook        = { hash = ["key", "S"], range = ["seq", "S"], ttl = "ttl" }
     totp           = { hash = ["key", "S"], range = ["user", "S"], ttl = null }
+    passkey        = { hash = ["key", "S"], range = ["cred", "S"], ttl = "ttl" }
     perf           = { hash = ["PK", "S"], range = ["SK", "S"], ttl = "ttl" }
     # PK "budget" / SK <UTC day>: characters sent to Polly that day.
     voice = { hash = ["PK", "S"], range = ["SK", "S"], ttl = "ttl" }

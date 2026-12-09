@@ -27,9 +27,12 @@
   for a first deploy; afterwards the deployed value is kept unless you pass it).
 
   Settings you leave out keep the deployed stack's current value (allow-lists,
-  SMS handsets and region, voice region/voice/engine/language/budgets, throttles,
+  SMS handsets and region, passkey relying parties, voice region/voice/engine/
+  language/budgets, throttles,
   retention, DMARC). Pass one explicitly to
   change it - pass '' to clear a list. On a first deploy they take the defaults.
+  A list you pass REPLACES the deployed one: to add an address to
+  -EmailSendAllowedTo, pass every address you want kept.
 
   SMS device keys live in sms-device-keys.txt next to this script (git-ignored,
   one key per line). It is created with a random key on first deploy; build the
@@ -44,9 +47,17 @@
 .EXAMPLE
   .\deploy.ps1 -Domain example.com -HostedZoneId Z0123456789ABCDEFGHIJ
 .EXAMPLE
+  .\deploy.ps1 -Domain example.com -EmailSendAllowedTo "enquiries@medicalcentre.example.org"
+  (lets mail/send deliver into an application's inbox; while SES is in the
+  sandbox the address must also be verified - see the README)
+.EXAMPLE
   .\deploy.ps1 -Domain example.com -EmailSendAllowedDomains "partner.example.net" -Yes
 .EXAMPLE
   .\deploy.ps1 -Domain example.com -SmsSendAllowedNumbers "+61400000001,+61400000002"
+.EXAMPLE
+  .\deploy.ps1 -Domain example.com -PasskeyRpIds "testthis.now"
+  (passkey/register and passkey/sign act as an authenticator for testthis.now
+  and its subdomains; localhost is always allowed, every other site refused)
 .EXAMPLE
   .\deploy.ps1 -Domain example.com -Region us-west-1 -VoiceRegion us-west-2
   (voice/say speaks through Amazon Polly in -VoiceRegion; it must be a region
@@ -78,6 +89,8 @@ param(
     [string]$SmsRegion,
     [int]$SmsSendIntervalSeconds,
     [string]$SmsDeviceKeys,
+    [string]$PasskeyRpIds,
+    [int]$PasskeyRetentionDays,
     [string]$VoiceRegion,
     [string]$VoiceName,
     [ValidateSet('standard', 'neural', 'generative')][string]$VoiceEngine,
@@ -388,6 +401,8 @@ $webhookDays   = Resolve-Setting 'WebhookRetentionDays' '30'
 $smsNumbers    = Resolve-Setting 'SmsSendAllowedNumbers' ''
 $smsRegion     = Resolve-Setting 'SmsRegion' 'ap-southeast-2'
 $smsInterval   = Resolve-Setting 'SmsSendIntervalSeconds' '10'
+$passkeyRpIds  = Resolve-Setting 'PasskeyRpIds' ''
+$passkeyDays   = Resolve-Setting 'PasskeyRetentionDays' '30'
 $voiceRegion   = Resolve-Setting 'VoiceRegion' 'ap-southeast-2'
 $tracing       = Resolve-Setting 'Tracing' 'true'
 $voiceName     = Resolve-Setting 'VoiceName' 'Olivia'
@@ -475,6 +490,8 @@ $params = [ordered]@{
     SmsRegion                   = $smsRegion
     SmsSendIntervalSeconds      = $smsInterval
     SmsDeviceKeys               = $deviceKeysJoined
+    PasskeyRpIds                = $passkeyRpIds
+    PasskeyRetentionDays        = $passkeyDays
     VoiceRegion                 = $voiceRegion
     VoiceName                   = $voiceName
     VoiceEngine                 = $voiceEngine

@@ -95,6 +95,16 @@ locals {
         TOTP_TABLE = aws_dynamodb_table.this["totp"].name
       }
     }
+    # 1024 MB for the CPU: an rs256 passkey makes a 2048-bit RSA key in pure Python.
+    passkey = {
+      runtime = var.python_runtime, handler = "passkey.handler", role = "passkey", memory = 1024, timeout = 15
+      env = {
+        BASE_URL               = local.base_url
+        PASSKEY_TABLE          = aws_dynamodb_table.this["passkey"].name
+        PASSKEY_RP_IDS         = join(",", var.passkey_rp_ids)
+        PASSKEY_RETENTION_DAYS = tostring(var.passkey_retention_days)
+      }
+    }
     lock = {
       runtime = var.python_runtime, handler = "lock.handler", role = "lock", memory = 128, timeout = 29
       env = {
@@ -230,6 +240,7 @@ locals {
     voice      = "v1"
     webhook    = "v1"
     totp       = "v1"
+    passkey    = "v1"
     qr         = "v1"
     perf       = "v1"
     recon      = "v1"

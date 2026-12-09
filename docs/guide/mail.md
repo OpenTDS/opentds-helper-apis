@@ -8,7 +8,7 @@ confirmation, password reset, one-time code, invoice) or has to send one into it
   recipient address. Invent a unique address per test run (`signup+run42@<mail domain>`), point the
   system under test at it, then `pop` it.
 * **Sending:** `send` delivers real mail through SES. `from` must be at the mail domain; `to` must
-  be at the mail domain or on the deployment's allow-list.
+  be at the mail domain or on the deployment's allow-list (set at deploy time; see the README).
 * **Attachments:** received attachments get a short `ref` (kept 7 days). Files you want to keep
   or send go in the saved store under a `key` you choose. `attachments/find` searches inside PDF,
   Word/Excel/PowerPoint and text files without downloading them (password-protected PDFs too),
