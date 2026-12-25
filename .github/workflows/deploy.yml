@@ -113,3 +113,9 @@ jobs:
           name: test-deployment-results
           path: test-results.json
           if-no-files-found: ignore
+
+  # After a real deploy, the full live regression suite (regression.yml).
+  regression:
+    needs: deploy
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.check_only) }}
+    uses: ./.github/workflows/regression.yml

@@ -414,6 +414,21 @@ python -m pytest tests/
 document and the handlers; `tests/test_discovery.py` checks the built
 documents are current and that nothing references the pre-v1 deployment.
 
+### Live regression suite
+
+`tests/` checks the code offline. `regression/` checks a **deployed** API end to
+end over HTTPS (610 tests so far; `lists` is covered in depth) and reconciles
+every test through the deployment's own `recon` service, so the run fails if
+recon and pytest disagree:
+
+```bash
+pip install -r regression/requirements.txt
+python -m pytest regression --base-url https://api.<your-domain>/v1 -n 4
+```
+
+GitHub Actions runs it after every deploy and nightly. See
+[regression/README.md](regression/README.md).
+
 ## Known limitations / decisions to revisit
 
 * `lists/clear` removes records only; variables, counters and the cleanup

@@ -1,0 +1,5 @@
+# The live regression suite needs only these (no moto, no AWS credentials).
+pytest>=8
+pytest-xdist>=3.5
+requests>=2.31
+jsonschema>=4.18

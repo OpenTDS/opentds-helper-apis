@@ -35,3 +35,7 @@ Claude outputs/
 
 # Local list of names that must never be published (see tests/test_discovery.py)
 tests/private-words.txt
+
+# live regression results
+regression-gate.json
+regression-junit.xml

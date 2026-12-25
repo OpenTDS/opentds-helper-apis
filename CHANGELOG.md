@@ -5,6 +5,19 @@ All notable changes to this project are recorded here. Versions follow
 version (`/v1`), so a breaking API change would be a new `/v2`, never a change
 to `/v1`.
 
+## Unreleased
+
+### Added
+
+- `regression/`: a live regression suite that checks a deployed API over HTTPS
+  (610 tests; `lists` covered in depth, the other services to follow). Every
+  response is validated against the OpenAPI document, and every test is
+  reconciled through the deployment's own `recon` service: the run fails if
+  recon and pytest disagree. See `regression/README.md`.
+- `.github/workflows/regression.yml` runs it by hand, nightly, and after every
+  real deploy from `deploy.yml`. It needs no AWS credentials.
+- `pytest.ini`: `python -m pytest` still runs only the offline suite (`tests/`).
+
 ## 1.5.2 - 2026-12-25
 
 1.5.0 and 1.5.1 were not published separately; this entry covers everything since
