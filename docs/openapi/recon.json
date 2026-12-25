@@ -68,6 +68,16 @@
       "example": 4
      },
      {
+      "name": "info",
+      "in": "query",
+      "required": false,
+      "description": "Comma-separated names of other parameters on this call (for a POST body: its columns or members) that are information only, such as a correlation id: kept with the record and shown in recon/list, recon/get and both sides' responses, but never compared, so the two sides may differ. Naming it on one side is enough. A name in recon/get or recon/list fields= is compared after all.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "correlationid"
+     },
+     {
       "name": "perfkey",
       "in": "query",
       "required": false,
@@ -81,11 +91,21 @@
       "name": "amount",
       "in": "query",
       "required": false,
-      "description": "Example record field. Any parameter not listed here is a field (name lower-cased, value trimmed; an empty value means not given). The first record on each side keeps its fields. Fields given on both sides are compared only when the match key is unique on both sides (1 vs 1), where the pairing is certain; numbers compare as numbers (120.00 = 120).",
+      "description": "Example record field. Any parameter not listed here is a field (name lower-cased, value trimmed; an empty value means not given). Use info= for a value to keep but not compare. Fields given on both sides are compared only when the match key is unique on both sides (1 vs 1), where the pairing is certain; numbers compare as numbers (120.00 = 120).",
       "schema": {
        "type": "string"
       },
       "example": "120.00"
+     },
+     {
+      "name": "correlationid",
+      "in": "query",
+      "required": false,
+      "description": "Example of an information-only value: any name works, as long as info= lists it. Not listed in info=, it is a field and is compared.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "7f3c9a"
      }
     ],
     "responses": {
@@ -184,6 +204,100 @@
              }
             }
            }
+          },
+          "expectedFields": {
+           "type": "object",
+           "additionalProperties": {
+            "type": "string"
+           },
+           "description": "Fields as given by the first record on this side."
+          },
+          "confirmedFields": {
+           "type": "object",
+           "additionalProperties": {
+            "type": "string"
+           },
+           "description": "Fields as given by the first record on this side."
+          },
+          "expectedInfo": {
+           "type": "object",
+           "additionalProperties": {
+            "type": "string"
+           },
+           "description": "Information-only values (info=) as given by the first record on this side."
+          },
+          "confirmedInfo": {
+           "type": "object",
+           "additionalProperties": {
+            "type": "string"
+           },
+           "description": "Information-only values (info=) as given by the first record on this side."
+          },
+          "expectedRecords": {
+           "type": "array",
+           "description": "Present when the expected side has more than one record: its first 20 records one by one, each with what it was given. Which expected record belongs to which record on the other side cannot be told by count; your own ids in fields or info can tell you.",
+           "items": {
+            "type": "object",
+            "required": [
+             "value",
+             "timestampMs"
+            ],
+            "properties": {
+             "value": {
+              "type": "string",
+              "description": "The value as given."
+             },
+             "timestampMs": {
+              "type": "integer",
+              "description": "When it was recorded, UTC epoch milliseconds."
+             },
+             "fields": {
+              "type": "object",
+              "additionalProperties": {
+               "type": "string"
+              }
+             },
+             "info": {
+              "type": "object",
+              "additionalProperties": {
+               "type": "string"
+              }
+             }
+            }
+           }
+          },
+          "confirmedRecords": {
+           "type": "array",
+           "description": "Present when the confirmed side has more than one record: its first 20 records one by one, each with what it was given. Which confirmed record belongs to which record on the other side cannot be told by count; your own ids in fields or info can tell you.",
+           "items": {
+            "type": "object",
+            "required": [
+             "value",
+             "timestampMs"
+            ],
+            "properties": {
+             "value": {
+              "type": "string",
+              "description": "The value as given."
+             },
+             "timestampMs": {
+              "type": "integer",
+              "description": "When it was recorded, UTC epoch milliseconds."
+             },
+             "fields": {
+              "type": "object",
+              "additionalProperties": {
+               "type": "string"
+              }
+             },
+             "info": {
+              "type": "object",
+              "additionalProperties": {
+               "type": "string"
+              }
+             }
+            }
+           }
           }
          }
         },
@@ -207,7 +321,7 @@
      }
     },
     "x-free-form-query": {
-     "description": "Every query parameter other than key, value, value64, ignorecase, suffix and perfkey is stored as a field of this side of the record (names lower-cased). wait, strict, grace, sla, fields, status, start, limit and format are reserved (400).",
+     "description": "Every query parameter other than key, value, value64, ignorecase, suffix, info and perfkey is stored as a field of this side of the record (names lower-cased). wait, strict, grace, sla, fields, status, slower, start, limit and format are reserved (400).",
      "additionalProperties": {
       "type": "string"
      }
@@ -274,6 +388,16 @@
        "default": 0
       },
       "example": 4
+     },
+     {
+      "name": "info",
+      "in": "query",
+      "required": false,
+      "description": "Comma-separated names of other parameters on this call (for a POST body: its columns or members) that are information only, such as a correlation id: kept with the record and shown in recon/list, recon/get and both sides' responses, but never compared, so the two sides may differ. Naming it on one side is enough. A name in recon/get or recon/list fields= is compared after all.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "correlationid"
      },
      {
       "name": "perfkey",
@@ -396,6 +520,100 @@
                "confirmed": {
                 "type": "string",
                 "nullable": true
+               }
+              }
+             }
+            },
+            "expectedFields": {
+             "type": "object",
+             "additionalProperties": {
+              "type": "string"
+             },
+             "description": "Fields as given by the first record on this side."
+            },
+            "confirmedFields": {
+             "type": "object",
+             "additionalProperties": {
+              "type": "string"
+             },
+             "description": "Fields as given by the first record on this side."
+            },
+            "expectedInfo": {
+             "type": "object",
+             "additionalProperties": {
+              "type": "string"
+             },
+             "description": "Information-only values (info=) as given by the first record on this side."
+            },
+            "confirmedInfo": {
+             "type": "object",
+             "additionalProperties": {
+              "type": "string"
+             },
+             "description": "Information-only values (info=) as given by the first record on this side."
+            },
+            "expectedRecords": {
+             "type": "array",
+             "description": "Present when the expected side has more than one record: its first 20 records one by one, each with what it was given. Which expected record belongs to which record on the other side cannot be told by count; your own ids in fields or info can tell you.",
+             "items": {
+              "type": "object",
+              "required": [
+               "value",
+               "timestampMs"
+              ],
+              "properties": {
+               "value": {
+                "type": "string",
+                "description": "The value as given."
+               },
+               "timestampMs": {
+                "type": "integer",
+                "description": "When it was recorded, UTC epoch milliseconds."
+               },
+               "fields": {
+                "type": "object",
+                "additionalProperties": {
+                 "type": "string"
+                }
+               },
+               "info": {
+                "type": "object",
+                "additionalProperties": {
+                 "type": "string"
+                }
+               }
+              }
+             }
+            },
+            "confirmedRecords": {
+             "type": "array",
+             "description": "Present when the confirmed side has more than one record: its first 20 records one by one, each with what it was given. Which confirmed record belongs to which record on the other side cannot be told by count; your own ids in fields or info can tell you.",
+             "items": {
+              "type": "object",
+              "required": [
+               "value",
+               "timestampMs"
+              ],
+              "properties": {
+               "value": {
+                "type": "string",
+                "description": "The value as given."
+               },
+               "timestampMs": {
+                "type": "integer",
+                "description": "When it was recorded, UTC epoch milliseconds."
+               },
+               "fields": {
+                "type": "object",
+                "additionalProperties": {
+                 "type": "string"
+                }
+               },
+               "info": {
+                "type": "object",
+                "additionalProperties": {
+                 "type": "string"
+                }
                }
               }
              }
@@ -491,7 +709,7 @@
     },
     "requestBody": {
      "required": false,
-     "description": "Up to 5,000 records (one per value; repeats count): a JSON array of strings or of objects with a \"value\" (other members are fields), or {\"values\": [...]}; a CSV with a header row that has a value column (other columns are fields); or plain text, one value per line. Fields go in the body, not the query string.",
+     "description": "Up to 5,000 records (one per value; repeats count): a JSON array of strings or of objects with a \"value\" (other members are fields), or {\"values\": [...]}; a CSV with a header row that has a value column (other columns are fields); or plain text, one value per line. Fields go in the body, not the query string. info= stays in the query string and names the columns or members that are information only.",
      "content": {
       "application/json": {
        "schema": {
@@ -521,7 +739,7 @@
     ],
     "operationId": "reconConfirm",
     "summary": "Record a value confirmed processed",
-    "description": "Records that a record was seen processed (the confirmed side) - from the system under test, an email caught with mail/pop, a text, a webhook, a lookup. Counted per match key like recon/expect: the key goes short, reconciledByCount, matched or over. With perfkey= the processing lag of each pairing is recorded in perf.",
+    "description": "Records that a record was seen processed (the confirmed side) - from the system under test, an email caught with mail/pop, a text, a webhook, a lookup. Counted per match key like recon/expect: the key goes short, reconciledByCount, matched or over. With perfkey= the processing lag of each pairing is recorded in perf. A GET returns latencyMs, so a script expecting more than 250,000 records can store the very slow ones itself as they are confirmed (lists/push).",
     "parameters": [
      {
       "name": "key",
@@ -578,6 +796,16 @@
       "example": 4
      },
      {
+      "name": "info",
+      "in": "query",
+      "required": false,
+      "description": "Comma-separated names of other parameters on this call (for a POST body: its columns or members) that are information only, such as a correlation id: kept with the record and shown in recon/list, recon/get and both sides' responses, but never compared, so the two sides may differ. Naming it on one side is enough. A name in recon/get or recon/list fields= is compared after all.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "correlationid"
+     },
+     {
       "name": "perfkey",
       "in": "query",
       "required": false,
@@ -591,11 +819,21 @@
       "name": "amount",
       "in": "query",
       "required": false,
-      "description": "Example record field. Any parameter not listed here is a field (name lower-cased, value trimmed; an empty value means not given). The first record on each side keeps its fields. Fields given on both sides are compared only when the match key is unique on both sides (1 vs 1), where the pairing is certain; numbers compare as numbers (120.00 = 120).",
+      "description": "Example record field. Any parameter not listed here is a field (name lower-cased, value trimmed; an empty value means not given). Use info= for a value to keep but not compare. Fields given on both sides are compared only when the match key is unique on both sides (1 vs 1), where the pairing is certain; numbers compare as numbers (120.00 = 120).",
       "schema": {
        "type": "string"
       },
       "example": "120.00"
+     },
+     {
+      "name": "correlationid",
+      "in": "query",
+      "required": false,
+      "description": "Example of an information-only value: any name works, as long as info= lists it. Not listed in info=, it is a field and is compared.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "7f3c9a"
      }
     ],
     "responses": {
@@ -694,20 +932,126 @@
              }
             }
            }
+          },
+          "expectedFields": {
+           "type": "object",
+           "additionalProperties": {
+            "type": "string"
+           },
+           "description": "Fields as given by the first record on this side."
+          },
+          "confirmedFields": {
+           "type": "object",
+           "additionalProperties": {
+            "type": "string"
+           },
+           "description": "Fields as given by the first record on this side."
+          },
+          "expectedInfo": {
+           "type": "object",
+           "additionalProperties": {
+            "type": "string"
+           },
+           "description": "Information-only values (info=) as given by the first record on this side."
+          },
+          "confirmedInfo": {
+           "type": "object",
+           "additionalProperties": {
+            "type": "string"
+           },
+           "description": "Information-only values (info=) as given by the first record on this side."
+          },
+          "expectedRecords": {
+           "type": "array",
+           "description": "Present when the expected side has more than one record: its first 20 records one by one, each with what it was given. Which expected record belongs to which record on the other side cannot be told by count; your own ids in fields or info can tell you.",
+           "items": {
+            "type": "object",
+            "required": [
+             "value",
+             "timestampMs"
+            ],
+            "properties": {
+             "value": {
+              "type": "string",
+              "description": "The value as given."
+             },
+             "timestampMs": {
+              "type": "integer",
+              "description": "When it was recorded, UTC epoch milliseconds."
+             },
+             "fields": {
+              "type": "object",
+              "additionalProperties": {
+               "type": "string"
+              }
+             },
+             "info": {
+              "type": "object",
+              "additionalProperties": {
+               "type": "string"
+              }
+             }
+            }
+           }
+          },
+          "confirmedRecords": {
+           "type": "array",
+           "description": "Present when the confirmed side has more than one record: its first 20 records one by one, each with what it was given. Which confirmed record belongs to which record on the other side cannot be told by count; your own ids in fields or info can tell you.",
+           "items": {
+            "type": "object",
+            "required": [
+             "value",
+             "timestampMs"
+            ],
+            "properties": {
+             "value": {
+              "type": "string",
+              "description": "The value as given."
+             },
+             "timestampMs": {
+              "type": "integer",
+              "description": "When it was recorded, UTC epoch milliseconds."
+             },
+             "fields": {
+              "type": "object",
+              "additionalProperties": {
+               "type": "string"
+              }
+             },
+             "info": {
+              "type": "object",
+              "additionalProperties": {
+               "type": "string"
+              }
+             }
+            }
+           }
           }
          }
         },
         "example": {
-         "key": "run42-sms",
+         "key": "run42-orders",
          "ignorecase": false,
-         "suffix": 4,
-         "value": "xxxxx7377",
-         "match": "7377",
-         "status": "short",
+         "suffix": 0,
+         "value": "ORD-1001",
+         "match": "ORD-1001",
+         "status": "matched",
          "previousStatus": "short",
-         "expected": 3,
-         "confirmed": 2,
-         "latencyMs": 41875
+         "expected": 1,
+         "confirmed": 1,
+         "latencyMs": 41875,
+         "expectedFields": {
+          "amount": "120.00"
+         },
+         "confirmedFields": {
+          "amount": "120.00"
+         },
+         "expectedInfo": {
+          "correlationid": "7f3c9a"
+         },
+         "confirmedInfo": {
+          "correlationid": "evt-5521"
+         }
         }
        }
       }
@@ -717,7 +1061,7 @@
      }
     },
     "x-free-form-query": {
-     "description": "Every query parameter other than key, value, value64, ignorecase, suffix and perfkey is stored as a field of this side of the record (names lower-cased). wait, strict, grace, sla, fields, status, start, limit and format are reserved (400).",
+     "description": "Every query parameter other than key, value, value64, ignorecase, suffix, info and perfkey is stored as a field of this side of the record (names lower-cased). wait, strict, grace, sla, fields, status, slower, start, limit and format are reserved (400).",
      "additionalProperties": {
       "type": "string"
      }
@@ -729,7 +1073,7 @@
     ],
     "operationId": "reconConfirmPost",
     "summary": "Record values confirmed processed (batch: POST the values)",
-    "description": "Records that a record was seen processed (the confirmed side) - from the system under test, an email caught with mail/pop, a text, a webhook, a lookup. Counted per match key like recon/expect: the key goes short, reconciledByCount, matched or over. With perfkey= the processing lag of each pairing is recorded in perf.",
+    "description": "Records that a record was seen processed (the confirmed side) - from the system under test, an email caught with mail/pop, a text, a webhook, a lookup. Counted per match key like recon/expect: the key goes short, reconciledByCount, matched or over. With perfkey= the processing lag of each pairing is recorded in perf. A GET returns latencyMs, so a script expecting more than 250,000 records can store the very slow ones itself as they are confirmed (lists/push).",
     "parameters": [
      {
       "name": "key",
@@ -784,6 +1128,16 @@
        "default": 0
       },
       "example": 4
+     },
+     {
+      "name": "info",
+      "in": "query",
+      "required": false,
+      "description": "Comma-separated names of other parameters on this call (for a POST body: its columns or members) that are information only, such as a correlation id: kept with the record and shown in recon/list, recon/get and both sides' responses, but never compared, so the two sides may differ. Naming it on one side is enough. A name in recon/get or recon/list fields= is compared after all.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "correlationid"
      },
      {
       "name": "perfkey",
@@ -909,6 +1263,100 @@
                }
               }
              }
+            },
+            "expectedFields": {
+             "type": "object",
+             "additionalProperties": {
+              "type": "string"
+             },
+             "description": "Fields as given by the first record on this side."
+            },
+            "confirmedFields": {
+             "type": "object",
+             "additionalProperties": {
+              "type": "string"
+             },
+             "description": "Fields as given by the first record on this side."
+            },
+            "expectedInfo": {
+             "type": "object",
+             "additionalProperties": {
+              "type": "string"
+             },
+             "description": "Information-only values (info=) as given by the first record on this side."
+            },
+            "confirmedInfo": {
+             "type": "object",
+             "additionalProperties": {
+              "type": "string"
+             },
+             "description": "Information-only values (info=) as given by the first record on this side."
+            },
+            "expectedRecords": {
+             "type": "array",
+             "description": "Present when the expected side has more than one record: its first 20 records one by one, each with what it was given. Which expected record belongs to which record on the other side cannot be told by count; your own ids in fields or info can tell you.",
+             "items": {
+              "type": "object",
+              "required": [
+               "value",
+               "timestampMs"
+              ],
+              "properties": {
+               "value": {
+                "type": "string",
+                "description": "The value as given."
+               },
+               "timestampMs": {
+                "type": "integer",
+                "description": "When it was recorded, UTC epoch milliseconds."
+               },
+               "fields": {
+                "type": "object",
+                "additionalProperties": {
+                 "type": "string"
+                }
+               },
+               "info": {
+                "type": "object",
+                "additionalProperties": {
+                 "type": "string"
+                }
+               }
+              }
+             }
+            },
+            "confirmedRecords": {
+             "type": "array",
+             "description": "Present when the confirmed side has more than one record: its first 20 records one by one, each with what it was given. Which confirmed record belongs to which record on the other side cannot be told by count; your own ids in fields or info can tell you.",
+             "items": {
+              "type": "object",
+              "required": [
+               "value",
+               "timestampMs"
+              ],
+              "properties": {
+               "value": {
+                "type": "string",
+                "description": "The value as given."
+               },
+               "timestampMs": {
+                "type": "integer",
+                "description": "When it was recorded, UTC epoch milliseconds."
+               },
+               "fields": {
+                "type": "object",
+                "additionalProperties": {
+                 "type": "string"
+                }
+               },
+               "info": {
+                "type": "object",
+                "additionalProperties": {
+                 "type": "string"
+                }
+               }
+              }
+             }
             }
            }
           },
@@ -1002,7 +1450,7 @@
     },
     "requestBody": {
      "required": false,
-     "description": "Up to 5,000 records (one per value; repeats count): a JSON array of strings or of objects with a \"value\" (other members are fields), or {\"values\": [...]}; a CSV with a header row that has a value column (other columns are fields); or plain text, one value per line. Fields go in the body, not the query string.",
+     "description": "Up to 5,000 records (one per value; repeats count): a JSON array of strings or of objects with a \"value\" (other members are fields), or {\"values\": [...]}; a CSV with a header row that has a value column (other columns are fields); or plain text, one value per line. Fields go in the body, not the query string. info= stays in the query string and names the columns or members that are information only.",
      "content": {
       "application/json": {
        "schema": {
@@ -1114,11 +1562,11 @@
       "name": "fields",
       "in": "query",
       "required": false,
-      "description": "Comma-separated field names that must agree in a 1-vs-1 group: each must be present on BOTH sides and equal, or the group is mismatched. Re-judges every group from the groups themselves (source: scan, up to 50,000 groups, with latency percentiles) instead of the running counters.",
+      "description": "Comma-separated field names that must agree in a 1-vs-1 group: each must be present on BOTH sides and equal, or the group is mismatched. Re-judges every group from the groups themselves (source: scan, up to 250,000 groups, though it may time out above about 150,000, with latency percentiles) instead of the running counters.",
       "schema": {
        "type": "string"
       },
-      "example": "amount,status"
+      "example": "amount,state"
      }
     ],
     "responses": {
@@ -1399,6 +1847,10 @@
                "type": "integer",
                "description": "First confirmation minus first expectation, ms (negative: a confirmation came first)."
               },
+              "maxLatencyMs": {
+               "type": "integer",
+               "description": "The slowest pairing in the group, ms from its first expectation. The same as latencyMs unless several records share the key. slower= filters on this."
+              },
               "expectedFields": {
                "type": "object",
                "additionalProperties": {
@@ -1412,6 +1864,86 @@
                 "type": "string"
                },
                "description": "Fields as given by the first record on this side."
+              },
+              "expectedInfo": {
+               "type": "object",
+               "additionalProperties": {
+                "type": "string"
+               },
+               "description": "Information-only values (info=) as given by the first record on this side."
+              },
+              "confirmedInfo": {
+               "type": "object",
+               "additionalProperties": {
+                "type": "string"
+               },
+               "description": "Information-only values (info=) as given by the first record on this side."
+              },
+              "expectedRecords": {
+               "type": "array",
+               "description": "Present when the expected side has more than one record: its first 20 records one by one, each with what it was given. Which expected record belongs to which record on the other side cannot be told by count; your own ids in fields or info can tell you.",
+               "items": {
+                "type": "object",
+                "required": [
+                 "value",
+                 "timestampMs"
+                ],
+                "properties": {
+                 "value": {
+                  "type": "string",
+                  "description": "The value as given."
+                 },
+                 "timestampMs": {
+                  "type": "integer",
+                  "description": "When it was recorded, UTC epoch milliseconds."
+                 },
+                 "fields": {
+                  "type": "object",
+                  "additionalProperties": {
+                   "type": "string"
+                  }
+                 },
+                 "info": {
+                  "type": "object",
+                  "additionalProperties": {
+                   "type": "string"
+                  }
+                 }
+                }
+               }
+              },
+              "confirmedRecords": {
+               "type": "array",
+               "description": "Present when the confirmed side has more than one record: its first 20 records one by one, each with what it was given. Which confirmed record belongs to which record on the other side cannot be told by count; your own ids in fields or info can tell you.",
+               "items": {
+                "type": "object",
+                "required": [
+                 "value",
+                 "timestampMs"
+                ],
+                "properties": {
+                 "value": {
+                  "type": "string",
+                  "description": "The value as given."
+                 },
+                 "timestampMs": {
+                  "type": "integer",
+                  "description": "When it was recorded, UTC epoch milliseconds."
+                 },
+                 "fields": {
+                  "type": "object",
+                  "additionalProperties": {
+                   "type": "string"
+                  }
+                 },
+                 "info": {
+                  "type": "object",
+                  "additionalProperties": {
+                   "type": "string"
+                  }
+                 }
+                }
+               }
               },
               "differences": {
                "type": "array",
@@ -1765,6 +2297,10 @@
                "type": "integer",
                "description": "First confirmation minus first expectation, ms (negative: a confirmation came first)."
               },
+              "maxLatencyMs": {
+               "type": "integer",
+               "description": "The slowest pairing in the group, ms from its first expectation. The same as latencyMs unless several records share the key. slower= filters on this."
+              },
               "expectedFields": {
                "type": "object",
                "additionalProperties": {
@@ -1778,6 +2314,86 @@
                 "type": "string"
                },
                "description": "Fields as given by the first record on this side."
+              },
+              "expectedInfo": {
+               "type": "object",
+               "additionalProperties": {
+                "type": "string"
+               },
+               "description": "Information-only values (info=) as given by the first record on this side."
+              },
+              "confirmedInfo": {
+               "type": "object",
+               "additionalProperties": {
+                "type": "string"
+               },
+               "description": "Information-only values (info=) as given by the first record on this side."
+              },
+              "expectedRecords": {
+               "type": "array",
+               "description": "Present when the expected side has more than one record: its first 20 records one by one, each with what it was given. Which expected record belongs to which record on the other side cannot be told by count; your own ids in fields or info can tell you.",
+               "items": {
+                "type": "object",
+                "required": [
+                 "value",
+                 "timestampMs"
+                ],
+                "properties": {
+                 "value": {
+                  "type": "string",
+                  "description": "The value as given."
+                 },
+                 "timestampMs": {
+                  "type": "integer",
+                  "description": "When it was recorded, UTC epoch milliseconds."
+                 },
+                 "fields": {
+                  "type": "object",
+                  "additionalProperties": {
+                   "type": "string"
+                  }
+                 },
+                 "info": {
+                  "type": "object",
+                  "additionalProperties": {
+                   "type": "string"
+                  }
+                 }
+                }
+               }
+              },
+              "confirmedRecords": {
+               "type": "array",
+               "description": "Present when the confirmed side has more than one record: its first 20 records one by one, each with what it was given. Which confirmed record belongs to which record on the other side cannot be told by count; your own ids in fields or info can tell you.",
+               "items": {
+                "type": "object",
+                "required": [
+                 "value",
+                 "timestampMs"
+                ],
+                "properties": {
+                 "value": {
+                  "type": "string",
+                  "description": "The value as given."
+                 },
+                 "timestampMs": {
+                  "type": "integer",
+                  "description": "When it was recorded, UTC epoch milliseconds."
+                 },
+                 "fields": {
+                  "type": "object",
+                  "additionalProperties": {
+                   "type": "string"
+                  }
+                 },
+                 "info": {
+                  "type": "object",
+                  "additionalProperties": {
+                   "type": "string"
+                  }
+                 }
+                }
+               }
               },
               "differences": {
                "type": "array",
@@ -1870,7 +2486,7 @@
     ],
     "operationId": "reconList",
     "summary": "The groups behind a count",
-    "description": "Groups (match keys) with one status, unreconciled (short, over and mismatched: the values still to reconcile), or all - oldest in their state first; for short, the one recon/cyclepop handed out least recently first. Each has its counts, shortBy or overBy, the candidates, the lag and, when mismatched, the differences. format=csv for a report. With fields= every group is judged again against those fields.",
+    "description": "Groups (match keys) with one status, unreconciled (short, over and mismatched: the values still to reconcile), or all - oldest in their state first; for short, the one recon/cyclepop handed out least recently first. Each has its counts, shortBy or overBy, the candidates, the lag and, when mismatched, the differences. slower= lists only what took longer than so many ms, slowest first (up to 250,000 records under the key; for more, have the test script store slow records as it confirms them). format=csv for a report. With fields= every group is judged again against those fields.",
     "parameters": [
      {
       "name": "key",
@@ -1903,6 +2519,17 @@
       "example": "unreconciled"
      },
      {
+      "name": "slower",
+      "in": "query",
+      "required": false,
+      "description": "Milliseconds. Only groups whose slowest pairing (maxLatencyMs) took MORE than this, slowest first; combine with status=, format= and paging. Records not confirmed yet have no latency and are not listed (see sla= on recon/get). Latency runs to the recon/confirm call. Reads every group, up to 250,000 (truncated: true beyond that: some slow ones may then be missing), so it slows down as the key grows. If more than 250,000 records are expected, store very slow records from the test script instead: recon/confirm (GET) returns latencyMs; lists/push the ones over your limit.",
+      "schema": {
+       "type": "integer",
+       "minimum": 0
+      },
+      "example": 5000
+     },
+     {
       "name": "start",
       "in": "query",
       "required": false,
@@ -1931,7 +2558,7 @@
       "name": "format",
       "in": "query",
       "required": false,
-      "description": "json (default) or csv: value, status, expected, confirmed, shortBy, overBy, candidates, confirmedValues, expectedTime, confirmedTime, latencyMs, differences, then expected.<field> / confirmed.<field> for the fields on the page.",
+      "description": "json (default) or csv: value, status, expected, confirmed, shortBy, overBy, candidates, confirmedValues, expectedTime, confirmedTime, latencyMs, differences, maxLatencyMs, then expected.<field> / confirmed.<field> (the first record's) and expectedInfo.<name> / confirmedInfo.<name> (every kept record's, space-separated) for the names on the page.",
       "schema": {
        "type": "string",
        "enum": [
@@ -1946,11 +2573,11 @@
       "name": "fields",
       "in": "query",
       "required": false,
-      "description": "Comma-separated field names that must agree in a 1-vs-1 group: each must be present on BOTH sides and equal, or the group is mismatched. Re-judges every group from the groups themselves (source: scan, up to 50,000 groups, with latency percentiles) instead of the running counters.",
+      "description": "Comma-separated field names that must agree in a 1-vs-1 group: each must be present on BOTH sides and equal, or the group is mismatched. Re-judges every group from the groups themselves (source: scan, up to 250,000 groups, though it may time out above about 150,000, with latency percentiles) instead of the running counters.",
       "schema": {
        "type": "string"
       },
-      "example": "amount,status"
+      "example": "amount,state"
      }
     ],
     "responses": {
@@ -1986,7 +2613,7 @@
           },
           "total": {
            "type": "integer",
-           "description": "Groups with this status."
+           "description": "Groups with this status (and slower than slower=, when given)."
           },
           "start": {
            "type": "integer"
@@ -2063,6 +2690,10 @@
               "type": "integer",
               "description": "First confirmation minus first expectation, ms (negative: a confirmation came first)."
              },
+             "maxLatencyMs": {
+              "type": "integer",
+              "description": "The slowest pairing in the group, ms from its first expectation. The same as latencyMs unless several records share the key. slower= filters on this."
+             },
              "expectedFields": {
               "type": "object",
               "additionalProperties": {
@@ -2076,6 +2707,86 @@
                "type": "string"
               },
               "description": "Fields as given by the first record on this side."
+             },
+             "expectedInfo": {
+              "type": "object",
+              "additionalProperties": {
+               "type": "string"
+              },
+              "description": "Information-only values (info=) as given by the first record on this side."
+             },
+             "confirmedInfo": {
+              "type": "object",
+              "additionalProperties": {
+               "type": "string"
+              },
+              "description": "Information-only values (info=) as given by the first record on this side."
+             },
+             "expectedRecords": {
+              "type": "array",
+              "description": "Present when the expected side has more than one record: its first 20 records one by one, each with what it was given. Which expected record belongs to which record on the other side cannot be told by count; your own ids in fields or info can tell you.",
+              "items": {
+               "type": "object",
+               "required": [
+                "value",
+                "timestampMs"
+               ],
+               "properties": {
+                "value": {
+                 "type": "string",
+                 "description": "The value as given."
+                },
+                "timestampMs": {
+                 "type": "integer",
+                 "description": "When it was recorded, UTC epoch milliseconds."
+                },
+                "fields": {
+                 "type": "object",
+                 "additionalProperties": {
+                  "type": "string"
+                 }
+                },
+                "info": {
+                 "type": "object",
+                 "additionalProperties": {
+                  "type": "string"
+                 }
+                }
+               }
+              }
+             },
+             "confirmedRecords": {
+              "type": "array",
+              "description": "Present when the confirmed side has more than one record: its first 20 records one by one, each with what it was given. Which confirmed record belongs to which record on the other side cannot be told by count; your own ids in fields or info can tell you.",
+              "items": {
+               "type": "object",
+               "required": [
+                "value",
+                "timestampMs"
+               ],
+               "properties": {
+                "value": {
+                 "type": "string",
+                 "description": "The value as given."
+                },
+                "timestampMs": {
+                 "type": "integer",
+                 "description": "When it was recorded, UTC epoch milliseconds."
+                },
+                "fields": {
+                 "type": "object",
+                 "additionalProperties": {
+                  "type": "string"
+                 }
+                },
+                "info": {
+                 "type": "object",
+                 "additionalProperties": {
+                  "type": "string"
+                 }
+                }
+               }
+              }
              },
              "differences": {
               "type": "array",
@@ -2120,6 +2831,10 @@
           },
           "comment": {
            "type": "string"
+          },
+          "slowerMs": {
+           "type": "integer",
+           "description": "The slower= limit, when given."
           }
          }
         },
@@ -2146,7 +2861,8 @@
            ],
            "expectedTime": 1795680000,
            "confirmedTime": 1795680042,
-           "latencyMs": 41875
+           "latencyMs": 41875,
+           "maxLatencyMs": 58210
           }
          ]
         }
@@ -2272,6 +2988,10 @@
              "type": "integer",
              "description": "First confirmation minus first expectation, ms (negative: a confirmation came first)."
             },
+            "maxLatencyMs": {
+             "type": "integer",
+             "description": "The slowest pairing in the group, ms from its first expectation. The same as latencyMs unless several records share the key. slower= filters on this."
+            },
             "expectedFields": {
              "type": "object",
              "additionalProperties": {
@@ -2285,6 +3005,86 @@
               "type": "string"
              },
              "description": "Fields as given by the first record on this side."
+            },
+            "expectedInfo": {
+             "type": "object",
+             "additionalProperties": {
+              "type": "string"
+             },
+             "description": "Information-only values (info=) as given by the first record on this side."
+            },
+            "confirmedInfo": {
+             "type": "object",
+             "additionalProperties": {
+              "type": "string"
+             },
+             "description": "Information-only values (info=) as given by the first record on this side."
+            },
+            "expectedRecords": {
+             "type": "array",
+             "description": "Present when the expected side has more than one record: its first 20 records one by one, each with what it was given. Which expected record belongs to which record on the other side cannot be told by count; your own ids in fields or info can tell you.",
+             "items": {
+              "type": "object",
+              "required": [
+               "value",
+               "timestampMs"
+              ],
+              "properties": {
+               "value": {
+                "type": "string",
+                "description": "The value as given."
+               },
+               "timestampMs": {
+                "type": "integer",
+                "description": "When it was recorded, UTC epoch milliseconds."
+               },
+               "fields": {
+                "type": "object",
+                "additionalProperties": {
+                 "type": "string"
+                }
+               },
+               "info": {
+                "type": "object",
+                "additionalProperties": {
+                 "type": "string"
+                }
+               }
+              }
+             }
+            },
+            "confirmedRecords": {
+             "type": "array",
+             "description": "Present when the confirmed side has more than one record: its first 20 records one by one, each with what it was given. Which confirmed record belongs to which record on the other side cannot be told by count; your own ids in fields or info can tell you.",
+             "items": {
+              "type": "object",
+              "required": [
+               "value",
+               "timestampMs"
+              ],
+              "properties": {
+               "value": {
+                "type": "string",
+                "description": "The value as given."
+               },
+               "timestampMs": {
+                "type": "integer",
+                "description": "When it was recorded, UTC epoch milliseconds."
+               },
+               "fields": {
+                "type": "object",
+                "additionalProperties": {
+                 "type": "string"
+                }
+               },
+               "info": {
+                "type": "object",
+                "additionalProperties": {
+                 "type": "string"
+                }
+               }
+              }
+             }
             },
             "differences": {
              "type": "array",

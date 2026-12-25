@@ -120,7 +120,7 @@ locals {
       }
     }
     recon = {
-      runtime = var.python_runtime, handler = "recon.handler", role = "recon", memory = 1024, timeout = 29
+      runtime = var.python_runtime, handler = "recon.handler", role = "recon", memory = 1769, timeout = 29
       env = {
         BASE_URL    = local.base_url
         RECON_TABLE = aws_dynamodb_table.recon.name

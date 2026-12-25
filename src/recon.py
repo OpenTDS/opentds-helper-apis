@@ -1,11 +1,11 @@
 """recon - reconcile what a test submitted with what was confirmed processed (v1).
 
-GET  /v1/recon/expect?key=run42&value=209829094[&suffix=4][&ignorecase=true][&<field>=...][&perfkey=]
+GET  /v1/recon/expect?key=run42&value=209829094[&suffix=4][&ignorecase=true][&<field>=...][&info=<names>][&perfkey=]
 POST /v1/recon/expect?key=run42[&suffix=4]   body: JSON array, CSV with a 'value' column, or one value per line
-GET  /v1/recon/confirm?key=run42&value=xxxxx9094[&<field>=...][&perfkey=run42.lag]
+GET  /v1/recon/confirm?key=run42&value=xxxxx9094[&<field>=...][&info=<names>][&perfkey=run42.lag]
 POST /v1/recon/confirm?key=run42
 GET  /v1/recon/get?key=run42[&value=][&wait=][&strict=][&grace=][&sla=][&fields=]
-GET  /v1/recon/list?key=run42[&status=][&start=&limit=][&format=json|csv][&fields=]
+GET  /v1/recon/list?key=run42[&status=][&slower=<ms>][&start=&limit=][&format=json|csv][&fields=]
 GET  /v1/recon/cyclepop?key=run42
 GET  /v1/recon/clear?key=run42
 
@@ -25,13 +25,18 @@ A group (one match key) is in one state:
   over               confirmed > expected (overBy = confirmed - expected)
 Fields can only be paired when a key is unique on both sides, so they are compared
 only in matched/mismatched groups; elsewhere they are shown, not compared.
+info=correlationid,host names parameters that are kept and shown but never compared.
+Each side also keeps its first MAX_RECORDS records one by one (value, time, fields,
+info), shown for a side with more than one record.
 
 Table (env RECON_TABLE): PK (S) / SK (S), TTL 'ttl', GSI ByState (gk S / gt N).
   PK "<key>#G<shard>"  SK "<match key>"  one group: counts and candidates
   PK "<key>#S<shard>"  SK "S"            summary counters (additive; summed on read)
   PK "<key>#M"         SK "M"            key settings: ignorecase, suffix, expiry, schema
 Group attributes: e/c expected/confirmed count, ev/cv sets of the values given,
-ef/cf first fields per side, et/ct first expected/confirmed time (ms), st state,
+ef/cf first fields per side, ei/ci first info per side, er/cr the first MAX_RECORDS
+records per side [{v value, t ms, f fields, i info}], lm slowest pairing after the
+first (ms; absent when no later pairing was slower), et/ct first expected/confirmed time (ms), st state,
 gk/gt the ByState index keys ("<key>#<state>#<shard>", and the ms the group entered
 that state - for short, when cyclepop last handed it out), k cyclepop count.
 
@@ -58,6 +63,7 @@ from decimal import Decimal, InvalidOperation
 
 import boto3
 from boto3.dynamodb.conditions import Key as K
+from botocore.config import Config
 from botocore.exceptions import ClientError
 
 from common import ApiError, raw, respond, run
@@ -70,12 +76,13 @@ RETENTION_DAYS = 30            # a key lives this long from its first write
 MAX_VALUE_BYTES = 1000         # DynamoDB sort keys stop at 1024 bytes
 MAX_SUFFIX = 64
 MAX_CANDIDATES = 100           # values kept per side per group (counts are never capped)
-MAX_FIELDS = 50
+MAX_RECORDS = 20               # records kept one by one per side per group (counts are never capped)
+MAX_FIELDS = 50                # fields and info together
 MAX_FIELD_NAME = 64
 MAX_FIELD_CHARS = 2000
 MAX_BATCH = 5000               # values in one POST
 WRITERS = 16                   # parallel writers for a POST batch
-MAX_SCAN = 50000               # groups read for fields= (an exact recount)
+MAX_SCAN = 250000              # groups read for fields= (an exact recount) and slower=
 MAX_LIMIT = 1000
 MAX_WINDOW = 10000             # start + limit on recon/list
 MAX_CLEAR = 10000
@@ -89,12 +96,26 @@ RENAMED_STATUS = {'outstanding': 'short', 'unexpected': 'over'}
 GROUP_COUNTER = {'matched': 'gm', 'mismatched': 'gx', 'reconciledByCount': 'gr', 'short': 'gs', 'over': 'go'}
 
 # Parameters of the write actions; every other query parameter is a record field.
-WRITE_PARAMS = {'key', 'value', 'value64', 'ignorecase', 'suffix', 'perfkey', 'format'}
+WRITE_PARAMS = {'key', 'value', 'value64', 'ignorecase', 'suffix', 'perfkey', 'format', 'info'}
 # Parameters of the other actions: never fields, so a URL edited from recon/get
 # fails loudly instead of storing wait=20 as a field.
-OTHER_PARAMS = {'wait', 'strict', 'grace', 'sla', 'fields', 'status', 'start', 'limit'}
+OTHER_PARAMS = {'wait', 'strict', 'grace', 'sla', 'fields', 'status', 'start', 'limit', 'slower'}
+
+# (group, side, key's creation time) whose record list is known to be full, so a hot
+# group is not sent a conditional write that must fail. Only an optimisation: losing it
+# costs one extra request, and a cleared key has a new creation time.
+_full = set()
 
 _local = threading.local()
+_scan_client = None
+
+
+def _client():
+    """The low-level client scans use. Clients (unlike resources) are thread-safe: one is shared."""
+    global _scan_client
+    if _scan_client is None:
+        _scan_client = boto3.client('dynamodb', config=Config(max_pool_connections=SHARDS))
+    return _scan_client
 
 
 def _res():
@@ -116,8 +137,10 @@ def _table():
 
 def _reset():
     """Tests: forget the per-thread handles (a new moto mock each test)."""
-    global _local
+    global _local, _scan_client
     _local = threading.local()
+    _scan_client = None
+    _full.clear()
 
 
 def now_ms():
@@ -206,6 +229,39 @@ def clean_fields(pairs, where=None):
     return out
 
 
+def names_param(req, name):
+    """A comma-separated list of field names, lower-cased; None when not given."""
+    raw_n = req.text(name)
+    if raw_n is None:
+        return None
+    names = []
+    for part in raw_n.split(','):
+        n = part.strip().lower()
+        if n and n not in names:
+            names.append(n)
+    if not names:
+        raise ApiError(400, "'%s' must name one or more fields, comma-separated." % name, received=raw_n)
+    return names
+
+
+def info_param(req):
+    """Names of the parameters (or body columns) to keep and show but never compare."""
+    names = names_param(req, 'info') or []
+    bad = [n for n in names if n in WRITE_PARAMS or n in OTHER_PARAMS]
+    if bad:
+        raise ApiError(400, "info= cannot name '%s': it is not a field." % bad[0],
+                       reserved=sorted(WRITE_PARAMS | OTHER_PARAMS),
+                       hint='info= takes the NAMES of other parameters: '
+                            '&correlationid=abc123&info=correlationid')
+    return names
+
+
+def split_info(given, info):
+    """(fields to compare, information only)."""
+    return ({n: v for n, v in given.items() if n not in info},
+            {n: v for n, v in given.items() if n in info})
+
+
 # ------------------------------------------------------------------ comparison and state
 def same(a, b):
     """Equal as text, or equal as numbers (120.00 and 120 are the same amount)."""
@@ -247,11 +303,57 @@ def state_for(e, c, ef=None, cf=None, fields=None):
     return 'reconciledByCount'
 
 
+def sides(it, fields=None):
+    """The two sides to compare. Naming fields explicitly also reaches info values."""
+    ef, cf = it.get('ef') or {}, it.get('cf') or {}
+    if fields is None:
+        return ef, cf
+    return dict(it.get('ei') or {}, **ef), dict(it.get('ci') or {}, **cf)
+
+
 def state_of(it, fields=None):
     if not it:
         return None
     e, c = counts(it)
-    return state_for(e, c, it.get('ef'), it.get('cf'), fields)
+    ef, cf = sides(it, fields)
+    return state_for(e, c, ef, cf, fields)
+
+
+def max_latency(it):
+    """The slowest pairing in a group, ms from its first expectation; None when nothing
+    is paired. The first pairing is ct - et; lm holds a later one that was slower."""
+    if 'et' not in it or 'ct' not in it:
+        return None
+    first = int(it['ct']) - int(it['et'])
+    return max(first, int(it['lm'])) if 'lm' in it else first
+
+
+def out_records(records):
+    out = []
+    for rec in records or ():
+        r = {'value': rec['v'], 'timestampMs': int(rec['t'])}
+        if rec.get('f'):
+            r['fields'] = dict(rec['f'])
+        if rec.get('i'):
+            r['info'] = dict(rec['i'])
+        out.append(r)
+    return out
+
+
+def out_given(it):
+    """What each side was given beside the value: the first record's fields and info,
+    and the records one by one when a side has more than one."""
+    e, c = counts(it)
+    out = {}
+    for name, attr in (('expectedFields', 'ef'), ('confirmedFields', 'cf'),
+                       ('expectedInfo', 'ei'), ('confirmedInfo', 'ci')):
+        if it.get(attr):
+            out[name] = dict(it[attr])
+    if e > 1 and it.get('er'):
+        out['expectedRecords'] = out_records(it['er'])
+    if c > 1 and it.get('cr'):
+        out['confirmedRecords'] = out_records(it['cr'])
+    return out
 
 
 def ambiguous(e, c):
@@ -289,12 +391,11 @@ def out_group(it, fields=None):
         g['confirmedTime'] = int(it['ct']) // 1000
     if 'et' in it and 'ct' in it:
         g['latencyMs'] = int(it['ct']) - int(it['et'])
-    if it.get('ef'):
-        g['expectedFields'] = dict(it['ef'])
-    if it.get('cf'):
-        g['confirmedFields'] = dict(it['cf'])
+        g['maxLatencyMs'] = max_latency(it)
+    g.update(out_given(it))
     if st == 'mismatched':
-        g['differences'] = differences(it.get('ef'), it.get('cf'), fields)
+        ef, cf = sides(it, fields)
+        g['differences'] = differences(ef, cf, fields)
     if it.get('k'):
         g['checks'] = int(it['k'])
     return g
@@ -341,10 +442,11 @@ def settings(key, want_ic=None, want_suffix=None, create=False):
 
 
 # ------------------------------------------------------------------ writes
-def _update_group(key, match, side, value, fields, ms, ttl, with_values=True):
+def _update_group(key, match, side, value, fields, info, ms, ttl, with_values=True, with_record=True):
     shard = shard_of(match)
     mine, other = ('e', 'c') if side == 'expect' else ('c', 'e')
-    tkey, fkey, vkey = ('et', 'ef', 'ev') if side == 'expect' else ('ct', 'cf', 'cv')
+    tkey, fkey, vkey, ikey, rkey = (('et', 'ef', 'ev', 'ei', 'er') if side == 'expect'
+                                    else ('ct', 'cf', 'cv', 'ci', 'cr'))
     names = {'#mine': mine, '#other': other, '#t': tkey, '#ttl': 'ttl'}
     vals = {':one': 1, ':zero': 0, ':ms': ms, ':ttl': ttl}
     sets = ['#t = if_not_exists(#t, :ms)', '#ttl = :ttl']
@@ -353,15 +455,30 @@ def _update_group(key, match, side, value, fields, ms, ttl, with_values=True):
         names['#f'] = fkey
         vals[':f'] = fields
         sets.append('#f = if_not_exists(#f, :f)')
-    kw = {}
+    if info:
+        names['#i'] = ikey
+        vals[':i'] = info
+        sets.append('#i = if_not_exists(#i, :i)')
+    conds = []
+    if with_record:
+        rec = {'v': value, 't': ms}
+        if fields:
+            rec['f'] = fields
+        if info:
+            rec['i'] = info
+        names['#r'] = rkey
+        vals.update({':r': [rec], ':none': [], ':rcap': MAX_RECORDS})
+        sets.append('#r = list_append(if_not_exists(#r, :none), :r)')
+        conds.append('(attribute_not_exists(#r) OR size(#r) < :rcap)')
     if with_values:
         # Keep at most MAX_CANDIDATES values per side; the count is never capped.
         names['#v'] = vkey
         vals[':v'] = {value}
         vals[':cap'] = MAX_CANDIDATES
         adds.append('#v :v')
-        kw['ConditionExpression'] = 'attribute_not_exists(#v) OR size(#v) < :cap OR contains(#v, :val)'
+        conds.append('(attribute_not_exists(#v) OR size(#v) < :cap OR contains(#v, :val))')
         vals[':val'] = value
+    kw = {'ConditionExpression': ' AND '.join(conds)} if conds else {}
     return _table().update_item(
         Key={'PK': gpk(key, shard), 'SK': match},
         UpdateExpression='SET ' + ', '.join(sets) + ' ADD ' + ', '.join(adds),
@@ -369,18 +486,35 @@ def _update_group(key, match, side, value, fields, ms, ttl, with_values=True):
         ReturnValues='ALL_NEW', **kw)['Attributes']
 
 
-def write_one(key, cfg, side, value, fields, ms):
+def _add_record(key, cfg, match, side, value, fields, info, ms):
+    """Count the record, keeping as much of it as fits: itself and its value, then only
+    its value, then neither. A refused update wrote nothing, so it is counted once."""
+    full = (key, match, side, cfg['created'])
+    tries = [(True, False), (False, False)]
+    if full not in _full:
+        tries.insert(0, (True, True))
+    for with_values, with_record in tries:
+        try:
+            new = _update_group(key, match, side, value, fields, info, ms, cfg['expires'],
+                                with_values=with_values, with_record=with_record)
+        except ClientError as exc:
+            # A list is full, or the item would grow past DynamoDB's 400 KB.
+            if not with_values or (not _cond_failed(exc)
+                                   and exc.response['Error']['Code'] != 'ValidationException'):
+                raise
+            continue
+        if len(new.get('er' if side == 'expect' else 'cr') or ()) >= MAX_RECORDS:
+            if len(_full) > 10000:
+                _full.clear()
+            _full.add(full)
+        return new
+
+
+def write_one(key, cfg, side, value, fields, ms, info=None):
     """Add one record to its group. One atomic UpdateItem; no read-modify-write."""
     match = match_key(value, cfg)
     shard = shard_of(match)
-    try:
-        new = _update_group(key, match, side, value, fields, ms, cfg['expires'])
-    except ClientError as exc:
-        # The candidate list is full (or the item would grow too large): count the
-        # record without adding its value. Nothing was written by the failed call.
-        if not _cond_failed(exc) and exc.response['Error']['Code'] != 'ValidationException':
-            raise
-        new = _update_group(key, match, side, value, fields, ms, cfg['expires'], with_values=False)
+    new = _add_record(key, cfg, match, side, value, fields, info, ms)
     e1, c1 = counts(new)
     e0, c0 = (e1 - 1, c1) if side == 'expect' else (e1, c1 - 1)
     # The fields as they were before this record: only the first record of a side sets them.
@@ -416,13 +550,29 @@ def write_one(key, cfg, side, value, fields, ms):
     lat = None
     if min(e1, c1) > min(e0, c0) and 'et' in new and 'ct' in new:
         lat = (ms - int(new['et'])) if side == 'confirm' else (int(new['ct']) - ms)
+        # A later pairing under a shared key can be slower than the first, which is all
+        # ct - et shows. (The first pairing never gets here: its lag IS ct - et.)
+        if lat > max_latency(new):
+            _group_max(key, shard, match, lat)
     result = {'value': value, 'match': match, 'status': st1, 'previousStatus': st0,
               'expected': e1, 'confirmed': c1}
     if lat is not None:
         result['latencyMs'] = lat
     if st1 == 'mismatched':
         result['differences'] = differences(ef1, cf1)
+    result.update(out_given(new))
     return result, delta, lat
+
+
+def _group_max(key, shard, match, lat):
+    try:
+        _table().update_item(
+            Key={'PK': gpk(key, shard), 'SK': match}, UpdateExpression='SET #lm = :v',
+            ConditionExpression='attribute_exists(PK) AND (attribute_not_exists(#lm) OR #lm < :v)',
+            ExpressionAttributeNames={'#lm': 'lm'}, ExpressionAttributeValues={':v': lat})
+    except ClientError as exc:
+        if not _cond_failed(exc):
+            raise
 
 
 def _bound(pkv, attr, v, op):
@@ -562,6 +712,7 @@ def do_write(req, side):
     ic_param = req.boolean('ignorecase', None) if 'ignorecase' in req.qs else None
     sfx_param = suffix_param(req)
     perfkey = perfkey_param(req)
+    info_names = info_param(req)
     has_body = req.method == 'POST' and bool(req.body)
     value_q, _ = req.text_or64('value')
     for name in req.qs:
@@ -577,9 +728,10 @@ def do_write(req, side):
             raise ApiError(400, "Missing required query parameter 'value' (or 'value64').",
                            hint='or POST several values as the body')
         value = check_value(value_q)
-        fields = clean_fields((n, v) for n, v in req.qs.items() if n not in WRITE_PARAMS)
+        fields, info = split_info(clean_fields((n, v) for n, v in req.qs.items()
+                                               if n not in WRITE_PARAMS), info_names)
         cfg = settings(key, ic_param, sfx_param, create=True)
-        result, delta, lat = write_one(key, cfg, side, value, fields, ms)
+        result, delta, lat = write_one(key, cfg, side, value, fields, ms, info)
         lats = [lat] if lat is not None else []
         apply_counters(key, cfg, delta, lats)
         feed_perf(perfkey, lats)
@@ -603,7 +755,8 @@ def do_write(req, side):
     cfg = settings(key, ic_param, sfx_param, create=True)
 
     def one(job):
-        return write_one(key, cfg, side, job[0], job[1], ms)
+        fields, info = split_info(job[1], info_names)
+        return write_one(key, cfg, side, job[0], fields, ms, info)
 
     with ThreadPoolExecutor(max_workers=min(WRITERS, len(jobs))) as pool:
         results = list(pool.map(one, jobs))
@@ -653,9 +806,10 @@ def read_counters(key):
         if not pending:
             break
     c = {k: 0 for k in COUNTERS}
+    c['complete'] = not pending        # False: a shard could not be read, so these are too low
     mn = mx = None
     for it in items:
-        for k in c:
+        for k in COUNTERS:
             c[k] += int(it.get(k, 0))
         if it.get('lmn') is not None:
             mn = int(it['lmn']) if mn is None else min(mn, int(it['lmn']))
@@ -688,16 +842,65 @@ def query_state(key, state, gt_from=None, gt_to=None, limit=None):
     return [it for p in _parallel(one, list(range(SHARDS))) for it in p]
 
 
-def scan_groups(key, cap=MAX_SCAN):
-    """Every group under the key (up to cap), read from the groups themselves."""
-    per = cap // SHARDS + 1
+def nothing_slower(key, slower):
+    """True when the summary's slowest pairing shows that no group can be over the limit,
+    so there is nothing to scan for. False whenever that is not certain."""
+    c = read_counters(key)
+    if not c['complete'] or (c['ln'] and c['lmx'] is None):
+        return False
+    return c['lmx'] is None or c['lmx'] <= slower
+
+
+# What it takes to filter and sort a group. The rest of an item (its fields, its records
+# and the values given) is most of its size, and parsing it is most of the time a scan takes.
+SCAN_ATTRS = ('PK', 'SK', 'e', 'c', 'et', 'ct', 'lm', 'gt', 'st')
+MAX_PATHS = 20                 # fields= names read one by one; beyond this, every field is read
+
+
+def _plain(v):
+    """A DynamoDB-typed value (only the types a scan reads) as a Python one. boto3's own
+    conversion makes every number a Decimal and takes about twice as long."""
+    (t, x), = v.items()
+    if t == 'S':
+        return x
+    if t == 'N':
+        return int(x)
+    if t == 'M':
+        return {k: _plain(y) for k, y in x.items()}
+    raise ValueError('unexpected type %s in a scan' % t)
+
+
+def _projection(fields):
+    """(ProjectionExpression, names): SCAN_ATTRS, and the named fields of both sides."""
+    names = {'#' + a: a for a in SCAN_ATTRS}
+    paths = list(names)
+    if fields:
+        sides_ = {'#' + a: a for a in ('ef', 'cf', 'ei', 'ci')}
+        names.update(sides_)
+        if len(fields) > MAX_PATHS:
+            paths += list(sides_)
+        else:
+            names.update({'#n%d' % i: n for i, n in enumerate(fields)})
+            paths += ['%s.#n%d' % (a, i) for a in sides_ for i in range(len(fields))]
+    return ', '.join(paths), names
+
+
+def scan_groups(key, cap=None, fields=None):
+    """Every group under the key (up to cap), read from the groups themselves: only
+    SCAN_ATTRS and the named fields. Use full_groups() for the ones to show."""
+    cap = cap or MAX_SCAN
+    per = cap * 11 // (10 * SHARDS) + 1       # shards are not quite even; the total is cut below
+    cl, name = _client(), os.environ['RECON_TABLE']
+    projection, names = _projection(fields)
 
     def one(shard):
-        kw = {'KeyConditionExpression': K('PK').eq(gpk(key, shard)), 'ConsistentRead': True}
+        kw = {'TableName': name, 'KeyConditionExpression': '#PK = :pk', 'ConsistentRead': True,
+              'ExpressionAttributeValues': {':pk': {'S': gpk(key, shard)}},
+              'ProjectionExpression': projection, 'ExpressionAttributeNames': names}
         got = []
         while True:
-            resp = _table().query(**kw)
-            got.extend(resp.get('Items', []))
+            resp = cl.query(**kw)
+            got.extend({k: _plain(v) for k, v in it.items()} for it in resp.get('Items', []))
             lek = resp.get('LastEvaluatedKey')
             if not lek:
                 return got, False
@@ -709,18 +912,39 @@ def scan_groups(key, cap=MAX_SCAN):
     return items[:cap], any(m for _, m in parts) or len(items) > cap
 
 
+def scanned_state(it, fields):
+    """The state of a scanned group. Without fields= the scan has no fields to compare, so
+    whether a 1-vs-1 group agrees is taken from the stored state, as the ByState index does."""
+    if fields is None and counts(it) == (1, 1):
+        return 'mismatched' if it.get('st') == 'mismatched' else 'matched'
+    return state_of(it, fields)
+
+
+def full_groups(items):
+    """The whole items behind scanned ones, in the same order. One cleared since the scan
+    is left out."""
+    name = _table().name
+
+    def one(chunk):
+        pending = {name: {'Keys': [{'PK': it['PK'], 'SK': it['SK']} for it in chunk],
+                          'ConsistentRead': True}}
+        got = []
+        for attempt in range(8):
+            resp = _res().batch_get_item(RequestItems=pending)
+            got.extend(resp['Responses'].get(name, []))
+            pending = resp.get('UnprocessedKeys') or {}
+            if not pending:
+                return got
+            time.sleep(0.05 * (attempt + 1))
+        raise ApiError(503, 'The groups could not all be read just now.',
+                       hint='try again, or ask for fewer with limit=')
+    parts = _parallel(one, [items[i:i + 100] for i in range(0, len(items), 100)])
+    found = {(it['PK'], it['SK']): it for p in parts for it in p}
+    return [found[k] for k in ((it['PK'], it['SK']) for it in items) if k in found]
+
+
 def fields_param(req):
-    raw_f = req.text('fields')
-    if raw_f is None:
-        return None
-    names = []
-    for part in raw_f.split(','):
-        n = part.strip().lower()
-        if n and n not in names:
-            names.append(n)
-    if not names:
-        raise ApiError(400, "'fields' must name one or more fields, comma-separated.", received=raw_f)
-    return names
+    return names_param(req, 'fields')
 
 
 def pct(sorted_vals, p):
@@ -817,14 +1041,17 @@ def do_get(req):
     cfg = settings(key)
     truncated = False
     while True:
+        began = time.time()
         if cfg is None:
             out = summary_from_scan([], None)
         elif fields is not None:
-            items, truncated = scan_groups(key)
+            items, truncated = scan_groups(key, fields=fields)
             out = summary_from_scan(items, fields)
         else:
             out = _summary(read_counters(key))
-        if (out['expected'] and not out['outstanding']) or time.time() + POLL_S > deadline:
+        # Look again only if there is time for it: a scan of a large key takes seconds.
+        now = time.time()
+        if (out['expected'] and not out['outstanding']) or now + POLL_S + (now - began) > deadline:
             break
         time.sleep(POLL_S)
         if cfg is None:
@@ -884,19 +1111,33 @@ def do_list(req):
     if fmt not in ('json', 'csv'):
         raise ApiError(400, "'format' must be json or csv.", received=fmt, allowed=['json', 'csv'])
     fields = fields_param(req)
+    slower = None
+    if 'slower' in req.qs:
+        slower = req.integer('slower', None, 0, clamp=False)
+        if slower is None:
+            raise ApiError(400, "'slower' must be a whole number of milliseconds.",
+                           received=req.get('slower'), hint='slower=5000 lists what took more than 5 seconds')
     window = start - 1 + limit
+    page = None
     states = STATES if status == 'all' else UNRECONCILED if status == 'unreconciled' else (status,)
     cfg = settings(key)
     truncated = False
 
-    if cfg is None:
+    if cfg is None or (slower is not None and nothing_slower(key, slower)):
         items, total = [], 0
-    elif fields is not None:
-        # Judged again with the named fields, so the stored state cannot be used.
-        found, truncated = scan_groups(key)
-        items = [it for it in found if state_of(it, fields) in states]
-        items.sort(key=lambda it: (int(it.get('gt', 0)), it['SK']))
+    elif fields is not None or slower is not None:
+        # Judged again with the named fields, or filtered on a lag that no index holds:
+        # either way every group is read - but only the attributes that decide, and then
+        # the whole of the few on this page.
+        found, truncated = scan_groups(key, fields=fields)
+        items = [it for it in found if scanned_state(it, fields) in states]
+        if slower is not None:
+            items = [it for it in items if (max_latency(it) or 0) > slower]
+            items.sort(key=lambda it: (-max_latency(it), it['SK']))
+        else:
+            items.sort(key=lambda it: (int(it.get('gt', 0)), it['SK']))
         total = len(items)
+        page = full_groups(items[start - 1:window])
     else:
         def one(arg):
             st, shard = arg
@@ -915,34 +1156,52 @@ def do_list(req):
         items = sorted((it for p in parts for it in p), key=lambda it: (int(it.get('gt', 0)), it['SK']))
         c = read_counters(key)
         total = sum(c[GROUP_COUNTER[s]] for s in states)
-    groups = [out_group(it, fields) for it in items[start - 1:start - 1 + limit]]
+    groups = [out_group(it, fields) for it in (items[start - 1:window] if page is None else page)]
 
     if fmt == 'csv':
         ef = sorted({n for g in groups for n in g.get('expectedFields', {})})
         cf = sorted({n for g in groups for n in g.get('confirmedFields', {})})
+
+        def infos(g, side):
+            """Every record's info: a side with one record has only the first's."""
+            return [r.get('info', {}) for r in g.get(side + 'Records', ())] or [g.get(side + 'Info', {})]
+        ei = sorted({n for g in groups for i in infos(g, 'expected') for n in i})
+        ci = sorted({n for g in groups for i in infos(g, 'confirmed') for n in i})
         buf = io.StringIO()
         w = csv.writer(buf, lineterminator='\n')
         w.writerow(['value', 'status', 'expected', 'confirmed', 'shortBy', 'overBy', 'candidates',
-                    'confirmedValues', 'expectedTime', 'confirmedTime', 'latencyMs', 'differences']
-                   + ['expected.' + n for n in ef] + ['confirmed.' + n for n in cf])
+                    'confirmedValues', 'expectedTime', 'confirmedTime', 'latencyMs', 'differences',
+                    'maxLatencyMs']
+                   + ['expected.' + n for n in ef] + ['confirmed.' + n for n in cf]
+                   + ['expectedInfo.' + n for n in ei] + ['confirmedInfo.' + n for n in ci])
         for g in groups:
             w.writerow([g['value'], g['status'], g['expected'], g['confirmed'], g.get('shortBy', ''),
                         g.get('overBy', ''), ' '.join(g['candidates']),
                         ' '.join(g.get('confirmedValues', [])), g.get('expectedTime', ''),
                         g.get('confirmedTime', ''), g.get('latencyMs', ''),
-                        ';'.join(d['field'] for d in g.get('differences', []))]
+                        ';'.join(d['field'] for d in g.get('differences', [])),
+                        g.get('maxLatencyMs', '')]
                        + [g.get('expectedFields', {}).get(n, '') for n in ef]
-                       + [g.get('confirmedFields', {}).get(n, '') for n in cf])
+                       + [g.get('confirmedFields', {}).get(n, '') for n in cf]
+                       + [' '.join(i[n] for i in infos(g, 'expected') if n in i) for n in ei]
+                       + [' '.join(i[n] for i in infos(g, 'confirmed') if n in i) for n in ci])
         return raw(200, buf.getvalue(), 'text/csv; charset=utf-8',
                    {'Content-Disposition': 'inline; filename="%s-%s.csv"' % (key, status)})
     body = {'key': key, 'status': status, 'total': total, 'start': start,
             'returned': len(groups), 'groups': groups}
     if fields is not None:
         body['fields'] = fields
+    if slower is not None:
+        body['slowerMs'] = slower
     if truncated:
         body['truncated'] = True
-    if not groups:
+        body['comment'] = ('more than %d groups: only the first %d were read, so some may be missing. '
+                           'For a run this large, have the test script store slow records as it confirms '
+                           'them (recon/confirm returns latencyMs).' % (MAX_SCAN, MAX_SCAN))
+    elif not groups:
         body['comment'] = ('nothing has been expected or confirmed under this key' if cfg is None
+                           else 'no groups with this status took longer than %d ms' % slower
+                           if slower is not None and start == 1
                            else 'no groups with this status' if start == 1 else 'start is past the end')
     return respond(200, body)
 

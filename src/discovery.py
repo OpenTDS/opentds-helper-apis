@@ -104,6 +104,25 @@ def api_catalog():
     }]}
 
 
+# Assistants that fetch a URL because a person asked them to. They may call the
+# API itself: every endpoint answers GET so that they can. Crawlers that follow
+# links on their own stay on the documents, because a GET here can change
+# state (lists/pop, counters/add, ...).
+USER_AGENTS = ('Claude-User', 'Claude-Agent', 'ChatGPT-User', 'Perplexity-User',
+               'MistralAI-User', 'Google-Agent')
+
+
+def robots_text():
+    # A named group replaces the '*' group for that agent; they do not add up.
+    return ('# AI assistants acting for a person: the whole API is open to you.\n'
+            + ''.join(f'User-agent: {a}\n' for a in USER_AGENTS)
+            + 'Allow: /\n\n'
+            '# Everyone else: the documents are open; calls under /v1/ can change state.\n'
+            'User-agent: *\nAllow: /llms.txt\nAllow: /.well-known/\n'
+            'Allow: /v1/openapi.json\nAllow: /v1/openapi-3.0.json\nAllow: /v1/llms.txt\n'
+            'Disallow: /v1/\n')
+
+
 def _json(obj, status=200, headers=None):
     h = dict(CACHE)
     if headers:
@@ -153,10 +172,7 @@ def handler(event, context):
         return _json({'baseUrl': BASE_URL, 'services': _services()},
                      headers={'Link': f'<{ROOT_URL}/.well-known/api-catalog>; rel="api-catalog"'})
     if low == 'robots.txt':
-        return raw(200, 'User-agent: *\nAllow: /llms.txt\nAllow: /.well-known/\n'
-                        'Allow: /v1/openapi.json\nAllow: /v1/openapi-3.0.json\nAllow: /v1/llms.txt\n'
-                        'Disallow: /v1/\n',
-                   'text/plain; charset=utf-8', CACHE)
+        return raw(200, robots_text(), 'text/plain; charset=utf-8', CACHE)
     services = [s['name'] for s in _services()]
     return error(404, f"No such path '/{path}'. Start at {BASE_URL} (service index) or "
                       f"{BASE_URL}/llms.txt (guide).", services=services)

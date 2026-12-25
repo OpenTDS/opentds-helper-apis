@@ -412,11 +412,249 @@ def test_list_csv_only_has_columns_in_use():
     assert res['statusCode'] == 200 and res['headers']['Content-Type'].startswith('text/csv')
     lines = res['body'].strip().split('\n')
     assert lines[0] == ('value,status,expected,confirmed,shortBy,overBy,candidates,confirmedValues,'
-                        'expectedTime,confirmedTime,latencyMs,differences,expected.amount,confirmed.amount')
-    assert lines[1].startswith('A1,mismatched,1,1,,,A1,,') and lines[1].endswith(',amount,5,6')
+                        'expectedTime,confirmedTime,latencyMs,differences,maxLatencyMs,expected.amount,confirmed.amount')
+    row = lines[1].split(',')
+    assert lines[1].startswith('A1,mismatched,1,1,,,A1,,') and row[11] == 'amount' and row[-2:] == ['5', '6']
+    assert row[10] == row[12]                # one pairing: maxLatencyMs is latencyMs
     ok('expect', {'key': 'l3', 'value': 'B', 'note': 'x'})
     head = call_raw('list', {'key': 'l3', 'format': 'csv'})['body'].split('\n')[0]
-    assert head.endswith(',differences,expected.note')       # no empty confirmed.* columns
+    assert head.endswith(',differences,maxLatencyMs,expected.note')       # no empty confirmed.* columns
+
+
+# ------------------------------------------------------------------ info=
+def at(monkeypatch, ms):
+    monkeypatch.setattr(recon, 'now_ms', lambda: ms)
+
+
+def test_info_is_kept_and_shown_but_never_compared():
+    ok('expect', {'key': 'i1', 'value': 'A', 'amount': '5', 'CorrelationId': 'req-1', 'info': 'CorrelationID'})
+    b = ok('confirm', {'key': 'i1', 'value': 'A', 'amount': '5', 'correlationid': 'evt-9', 'host': 'h1',
+                       'info': 'correlationid,host'})
+    assert b['status'] == 'matched' and 'differences' not in b
+    assert b['expectedInfo'] == {'correlationid': 'req-1'}            # the other side's, on the match
+    assert b['confirmedInfo'] == {'correlationid': 'evt-9', 'host': 'h1'}
+    assert b['expectedFields'] == {'amount': '5'} and b['confirmedFields'] == {'amount': '5'}
+    assert 'expectedRecords' not in b
+    g = groups('i1')['A']
+    assert g['expectedInfo'] == {'correlationid': 'req-1'} and g['confirmedInfo']['host'] == 'h1'
+    assert summary('i1')['reconciled'] is True
+    # Named on one side only: still not compared.
+    ok('expect', {'key': 'i1', 'value': 'B', 'cid': '1', 'info': 'cid'})
+    assert ok('confirm', {'key': 'i1', 'value': 'B', 'cid': '2'})['status'] == 'matched'
+    # Without info= it is a field, as before.
+    ok('expect', {'key': 'i1', 'value': 'C', 'cid': '1'})
+    assert ok('confirm', {'key': 'i1', 'value': 'C', 'cid': '2'})['status'] == 'mismatched'
+    # Named in fields=, it is compared after all.
+    assert set(groups('i1', 'mismatched', fields='cid')) == {'A', 'B', 'C'}
+    assert groups('i1', 'mismatched', fields='cid')['B']['differences'] == [
+        {'field': 'cid', 'expected': '1', 'confirmed': '2'}]
+
+
+def test_info_errors():
+    s, b = call('expect', {'key': 'i2', 'value': 'A', 'info': 'value'})
+    assert s == 400 and 'info' in b['error'] and 'hint' in b
+    assert call('expect', {'key': 'i2', 'value': 'A', 'info': ' , '})[0] == 400
+    assert call('expect', {'key': 'i2', 'value': 'A', 'slower': '5'})[0] == 400
+    assert ok('expect', {'key': 'i2', 'value': 'A', 'info': 'absent'})['status'] == 'short'
+
+
+def test_info_in_a_batch_and_records_of_a_shared_key():
+    b = ok('expect', {'key': 'i3', 'suffix': '4', 'info': 'cid'}, method='POST', ctype='text/csv',
+           body='value,cid,amount\n111230001,c1,5\n222230001,c2,6\n333330002,c3,7\n')
+    assert b['recorded'] == 3
+    b = ok('confirm', {'key': 'i3', 'value': 'xxxxx0001', 'cid': 'm1', 'info': 'cid'})
+    assert [r['info']['cid'] for r in b['expectedRecords']] == ['c1', 'c2'] and 'confirmedRecords' not in b
+    ok('confirm', {'key': 'i3', 'value': 'xxxxx0001', 'cid': 'm2', 'info': 'cid'})
+    g = groups('i3')['0001']
+    assert [(r['value'], r['fields'], r['info']) for r in g['expectedRecords']] == [
+        ('111230001', {'amount': '5'}, {'cid': 'c1'}), ('222230001', {'amount': '6'}, {'cid': 'c2'})]
+    assert [r['info'] for r in g['confirmedRecords']] == [{'cid': 'm1'}, {'cid': 'm2'}]
+    assert all(r['timestampMs'] > 1e12 for r in g['confirmedRecords'])
+    assert ok('get', {'key': 'i3', 'value': '0001'})['group'] == g
+    lines = call_raw('list', {'key': 'i3', 'format': 'csv'})['body'].strip().split('\n')
+    assert lines[0].endswith(',expected.amount,expectedInfo.cid,confirmedInfo.cid')
+    assert any(l.startswith('0001,') and l.endswith(',5,c1 c2,m1 m2') for l in lines)
+
+
+@pytest.mark.parametrize('vcap', [2, 100])
+def test_records_are_capped_not_the_count(monkeypatch, vcap):
+    monkeypatch.setattr(recon, 'MAX_RECORDS', 3)
+    monkeypatch.setattr(recon, 'MAX_CANDIDATES', vcap)
+    post('expect', 'i4', ['%d-1234' % i for i in range(6)], suffix=4)
+    g = groups('i4')['1234']
+    assert g['expected'] == 6 and len(g['candidates']) == min(6, vcap)
+    assert len(g['expectedRecords']) == (2 if vcap == 2 else 3)
+    assert summary('i4')['expected'] == 6
+    ok('clear', {'key': 'i4'})
+
+
+def test_a_full_record_list_is_not_tried_again(monkeypatch):
+    monkeypatch.setattr(recon, 'MAX_RECORDS', 2)
+    real, tried = recon._update_group, []
+    monkeypatch.setattr(recon, '_update_group',
+                        lambda *a, **k: tried.append(k['with_record']) or real(*a, **k))
+    for _ in range(4):
+        ok('expect', {'key': 'i5', 'value': 'v'})
+    assert tried == [True, True, False, False]
+
+
+# ------------------------------------------------------------------ slower=
+def test_slower_lists_the_slowest_first(monkeypatch):
+    t0 = 1_800_000_000_000
+    at(monkeypatch, t0)
+    post('expect', 's1', ['fast', 'edge', 'slow', 'slower', 'never', 'bad'])
+    ok('confirm', {'key': 's1', 'value': 'early'})
+    for v, d in (('fast', 100), ('edge', 5000), ('slow', 5001), ('slower', 60000)):
+        at(monkeypatch, t0 + d)
+        ok('confirm', {'key': 's1', 'value': v})
+    at(monkeypatch, t0 + 9000)
+    ok('confirm', {'key': 's1', 'value': 'early2'})
+    at(monkeypatch, t0 + 9500)
+    ok('expect', {'key': 's1', 'value': 'early2'})        # confirmed first: negative lag
+    b = ok('list', {'key': 's1', 'slower': '5000'})
+    assert [g['value'] for g in b['groups']] == ['slower', 'slow']       # more than, not equal
+    assert b['total'] == 2 and b['slowerMs'] == 5000 and b['groups'][0]['maxLatencyMs'] == 60000
+    assert ok('list', {'key': 's1', 'slower': '0'})['total'] == 4
+    b = ok('list', {'key': 's1', 'slower': '5000', 'limit': '1', 'start': '2'})
+    assert b['total'] == 2 and [g['value'] for g in b['groups']] == ['slow']
+    b = ok('list', {'key': 's1', 'slower': '5000', 'status': 'unreconciled'})
+    assert b['groups'] == [] and '5000 ms' in b['comment']
+    lines = call_raw('list', {'key': 's1', 'slower': '5000', 'format': 'csv'})['body'].strip().split('\n')
+    assert len(lines) == 3 and lines[1].startswith('slower,matched')
+    for bad in ('abc', '-1', ''):
+        assert call('list', {'key': 's1', 'slower': bad})[0] == 400
+
+
+def test_slower_uses_the_slowest_pairing_of_a_shared_key(monkeypatch):
+    t0 = 1_800_000_000_000
+    at(monkeypatch, t0)
+    post('expect', 's2', ['v', 'v', 'v'])
+    for d in (1000, 60000):
+        at(monkeypatch, t0 + d)
+        b = ok('confirm', {'key': 's2', 'value': 'v'})
+    assert b['latencyMs'] == 60000
+    g = ok('list', {'key': 's2', 'slower': '5000'})['groups'][0]
+    assert g['status'] == 'short' and g['latencyMs'] == 1000 and g['maxLatencyMs'] == 60000
+    assert summary('s2')['latencyMs']['max'] == 60000                  # the two reports agree
+    # Confirmations beyond what was expected pair nothing, so they are not a lag.
+    at(monkeypatch, t0 + 70000)
+    ok('confirm', {'key': 's2', 'value': 'v'})
+    at(monkeypatch, t0 + 900000)
+    ok('confirm', {'key': 's2', 'value': 'v'})
+    assert groups('s2', slower='5000')['v']['maxLatencyMs'] == 70000
+    assert summary('s2')['latencyMs']['max'] == 70000
+
+
+def test_slower_shows_the_whole_group_though_the_scan_reads_part_of_it(monkeypatch):
+    t0 = 1_800_000_000_000
+    at(monkeypatch, t0)
+    for cid in ('c1', 'c2'):
+        ok('expect', {'key': 's3', 'value': 'v', 'amount': '5', 'cid': cid, 'info': 'cid'})
+    ok('expect', {'key': 's3', 'value': 'w', 'amount': '5'})
+    at(monkeypatch, t0 + 9000)
+    ok('confirm', {'key': 's3', 'value': 'v', 'amount': '5'})
+    ok('confirm', {'key': 's3', 'value': 'w', 'amount': '6'})
+    plain = groups('s3')
+    assert groups('s3', slower='5000') == plain and set(plain) == {'v', 'w'}
+    assert len(plain['v']['expectedRecords']) == 2 and plain['v']['candidates'] == ['v']
+    # The status is still judged from the fields.
+    assert set(groups('s3', slower='5000', status='mismatched')) == {'w'}
+    assert set(groups('s3', slower='5000', status='short')) == {'v'}
+    assert groups('s3', fields='cid')['v']['expectedInfo'] == {'cid': 'c1'}
+
+
+def test_slower_pages_hold_every_group_once_in_order(monkeypatch):
+    t0 = 1_800_000_000_000
+    at(monkeypatch, t0)
+    vals = ['v%03d' % i for i in range(250)]          # more than two BatchGetItem calls
+    post('expect', 's4', vals)
+    for n, i in enumerate(range(0, 250, 50)):
+        at(monkeypatch, t0 + 1000 * (n + 1))
+        post('confirm', 's4', vals[i:i + 50])
+    want = [v for n in range(4, 0, -1) for v in vals[n * 50:n * 50 + 50]]
+    b = ok('list', {'key': 's4', 'slower': '1000', 'limit': '1000'})
+    assert b['total'] == 200 and [g['value'] for g in b['groups']] == want
+    got = [g['value'] for s in (1, 71, 141) for g in
+           ok('list', {'key': 's4', 'slower': '1000', 'start': str(s), 'limit': '70'})['groups']]
+    assert got == want
+    b = ok('list', {'key': 's4', 'slower': '1000', 'start': '500'})
+    assert b['total'] == 200 and b['groups'] == []
+
+
+def test_slower_above_the_slowest_does_not_scan(monkeypatch):
+    t0 = 1_800_000_000_000
+    at(monkeypatch, t0)
+    post('expect', 's5', ['a', 'b'])
+    at(monkeypatch, t0 + 7000)
+    ok('confirm', {'key': 's5', 'value': 'a'})
+    scans = []
+    real = recon.scan_groups
+    monkeypatch.setattr(recon, 'scan_groups', lambda *a, **k: scans.append(1) or real(*a, **k))
+    b = ok('list', {'key': 's5', 'slower': '7000'})
+    assert b['total'] == 0 and b['slowerMs'] == 7000 and '7000 ms' in b['comment'] and not scans
+    assert ok('list', {'key': 's5', 'slower': '6999'})['total'] == 1 and len(scans) == 1
+    # Counters that could not all be read, or that lack the bound, prove nothing.
+    counters = recon.read_counters
+    for wrong in ({'complete': False, 'lmx': None, 'ln': 0}, {'lmx': None}):
+        monkeypatch.setattr(recon, 'read_counters', lambda k, w=wrong: dict(counters(k), **w))
+        assert not recon.nothing_slower('s5', 7000)
+
+
+def test_a_scan_past_the_cap_says_so(monkeypatch):
+    assert recon.MAX_SCAN == 250000
+    monkeypatch.setattr(recon, 'MAX_SCAN', 20)
+    t0 = 1_800_000_000_000
+    at(monkeypatch, t0)
+    vals = ['v%d' % i for i in range(30)]
+    post('expect', 's6', vals)
+    at(monkeypatch, t0 + 2000)
+    post('confirm', 's6', vals)
+    b = ok('list', {'key': 's6', 'slower': '1000'})
+    assert b['truncated'] is True and b['total'] == 20 and 'latencyMs' in b['comment']
+
+
+def test_a_scan_reads_only_the_named_fields(monkeypatch):
+    t0 = 1_800_000_000_000
+    at(monkeypatch, t0)
+    ok('expect', {'key': 's7', 'value': 'v', 'amount': '5', 'my-ref.no': 'A', 'cid': '1', 'info': 'cid'})
+    ok('expect', {'key': 's7', 'value': 'w', 'amount': '5'})
+    at(monkeypatch, t0 + 2000)
+    ok('confirm', {'key': 's7', 'value': 'v', 'amount': '5.0', 'my-ref.no': 'A', 'cid': '2', 'info': 'cid'})
+    ok('confirm', {'key': 's7', 'value': 'w', 'amount': '5'})
+    it = next(i for i in recon.scan_groups('s7', fields=['my-ref.no', 'cid'])[0] if i['SK'] == 'v')
+    assert it['ef'] == {'my-ref.no': 'A'} and it['ei'] == {'cid': '1'} and 'er' not in it
+    assert ok('get', {'key': 's7', 'fields': 'my-ref.no'})['mismatched'] == 1       # w has none
+    assert ok('get', {'key': 's7', 'fields': 'amount'})['mismatched'] == 0
+    assert set(groups('s7', fields='cid', status='mismatched')) == {'v', 'w'}
+    # More names than are read one by one: every field is read, with the same answer.
+    many = ','.join(['amount'] + ['f%d' % i for i in range(recon.MAX_PATHS)])
+    assert ok('get', {'key': 's7', 'fields': many})['mismatched'] == 2
+
+
+def test_wait_does_not_start_a_scan_it_has_no_time_for(monkeypatch):
+    ok('expect', {'key': 's8', 'value': 'v', 'amount': '5'})
+    calls = []
+    real = recon.scan_groups
+
+    def slow(*a, **k):
+        calls.append(1)
+        recon.time.sleep(0.7)
+        return real(*a, **k)
+    monkeypatch.setattr(recon, 'scan_groups', slow)
+    b = ok('get', {'key': 's8', 'fields': 'amount', 'wait': '1'})
+    assert b['outstanding'] == 1 and len(calls) == 1
+
+
+def test_groups_written_before_1_5_still_read(monkeypatch):
+    """No er/cr/ei/ci/lm attributes: a key in use when the new version is deployed."""
+    post('expect', 'old5', ['v', 'v'])
+    ok('confirm', {'key': 'old5', 'value': 'v'})
+    boto3.resource('dynamodb').Table('test-recon').update_item(
+        Key={'PK': recon.gpk('old5', recon.shard_of('v')), 'SK': 'v'}, UpdateExpression='REMOVE er, cr')
+    assert 'expectedRecords' not in groups('old5', slower='0').get('v', {})
+    g = groups('old5')['v']
+    assert g['maxLatencyMs'] == g['latencyMs'] and 'expectedRecords' not in g
+    assert ok('confirm', {'key': 'old5', 'value': 'v', 'cid': '7', 'info': 'cid'})['status'] == 'reconciledByCount'
 
 
 # ------------------------------------------------------------------ cyclepop

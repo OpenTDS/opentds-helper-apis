@@ -5,6 +5,30 @@ All notable changes to this project are recorded here. Versions follow
 version (`/v1`), so a breaking API change would be a new `/v2`, never a change
 to `/v1`.
 
+## 1.5.2 - 2026-12-25
+
+1.5.0 and 1.5.1 were not published separately; this entry covers everything since
+1.4.0.
+
+### Added
+
+- `recon`: `info=` names parameters (a correlation id, a host, a trace id) that are
+  kept with each record and shown in `recon/list` and `recon/get`, but never
+  compared, so each side can send its own.
+- `recon/list?slower=<ms>` lists the submissions that took longer than a threshold
+  (up to 250,000 records per key). The docs explain how to handle larger runs from
+  the test script, using the `latencyMs` that `recon/confirm` returns.
+- The API's home page and documents now link to this repository.
+
+### Changed
+
+- `robots.txt` lets AI assistants acting for a person (`Claude-User`,
+  `ChatGPT-User` and others, listed in `USER_AGENTS` in `src/discovery.py`) call
+  the whole API. Every other crawler is still kept out of `/v1/` apart from the
+  documents.
+- The `recon` function now has 1769 MB of memory (one full vCPU), because reading
+  a large key is CPU-bound.
+
 ## 1.4.0 - 2026-12-10
 
 ### New service

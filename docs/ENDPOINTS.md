@@ -130,15 +130,20 @@ New in v1 (no pre-v1 equivalent). Every `expect` and `confirm` is one record; re
 matched **by count** per match key — the whole value, or its last N characters with
 `suffix=N` (so full values can meet masked ones). Each key (group) is `matched`,
 `mismatched` (1 vs 1, a field differs), `reconciledByCount` (equal counts above 1), `short`
-or `over`. Any parameter not listed on `expect`/`confirm` is a field. A key is kept 30 days
+or `over`. Any parameter not listed on `expect`/`confirm` is a field; the ones
+`info` names are kept and shown but never compared. A key is kept 30 days
 from its first write.
+
+Speed is of the essence: `slower` and `fields` read every record under the key, up to 250,000.
+If more are expected, the test script should store very slow records itself, from the `latencyMs`
+that `recon/confirm` returns (`lists/push` to a `…-slow` key).
 
 | v1 | Params |
 |---|---|
-| `recon/expect` (+POST; body = JSON, CSV with a `value` column, or one value per line, up to 5,000) | `key`*, `value`* \| `value64` (GET), `suffix` and `ignorecase` (the first write fixes them), `perfkey`, `format` (POST), any other name = a field |
+| `recon/expect` (+POST; body = JSON, CSV with a `value` column, or one value per line, up to 5,000) | `key`*, `value`* \| `value64` (GET), `suffix` and `ignorecase` (the first write fixes them), `info` (names kept but not compared), `perfkey`, `format` (POST), any other name = a field |
 | `recon/confirm` (+POST) | as `recon/expect` |
 | `recon/get` | `key`*, `value` \| `value64` (one group), `wait` (0–20), `strict` (412 unless reconciled), `grace`, `sla`, `fields` |
-| `recon/list` | `key`*, `status` (`matched` \| `mismatched` \| `reconciledByCount` \| `short` \| `over` \| `unreconciled` \| `all`), `start`, `limit` (≤ 1000), `format` (json/csv), `fields` |
+| `recon/list` | `key`*, `status` (`matched` \| `mismatched` \| `reconciledByCount` \| `short` \| `over` \| `unreconciled` \| `all`), `slower` (ms: only groups that took longer, slowest first), `start`, `limit` (≤ 1000), `format` (json/csv), `fields` |
 | `recon/cyclepop` | `key`* |
 | `recon/clear` | `key`* |
 

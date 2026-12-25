@@ -122,6 +122,20 @@ def test_index_and_catalog():
     assert call('robots.txt')['statusCode'] == 200
 
 
+def test_robots_lets_assistants_call_and_keeps_crawlers_on_the_documents():
+    from urllib.robotparser import RobotFileParser
+    rp = RobotFileParser()
+    rp.parse(call('robots.txt')['body'].splitlines())
+    root = 'https://api.example.org'
+    for agent in discovery.USER_AGENTS:
+        for path in ('/', '/v1', '/v1/health/get', '/v1/lists/pop?key=a', '/v1/llms.txt'):
+            assert rp.can_fetch(agent, root + path), (agent, path)
+    for agent in ('Googlebot', 'GPTBot', 'ClaudeBot', 'SomeOtherBot'):
+        assert not rp.can_fetch(agent, root + '/v1/lists/pop?key=a')
+        for path in ('/', '/llms.txt', '/.well-known/llms.txt', '/v1/llms.txt', '/v1/openapi.json'):
+            assert rp.can_fetch(agent, root + path), (agent, path)
+
+
 def test_unknown_path():
     r = call('nosuch')
     assert r['statusCode'] == 404

@@ -185,6 +185,7 @@ with extra fields when they help: `hint` (what to do instead), `allowed` (the va
 
 ### 1.11 Limits
 
+* **Speed is of the essence.** These endpoints are called from inside running tests, so each call is meant to answer quickly and do one small thing. Do not use them as a data warehouse: anything that has to read a whole large key at the end of a run gets slower as the key grows, and fails at 29 seconds. When a run will produce more data than a limit below, have the test script pick out and store what matters **as it happens** (for slow records, see *Large runs* in 3.10).
 * The gateway gives up at 29 seconds, so `wait` is capped at 20 s (25 s for `lists/import`).
 * A request body is capped at about 4 MB. Anything larger (up to 50 MB for list imports, 100 MB for mail attachments) must go to S3 via an `upload/url` presigned POST.
 * Received email and its attachments are kept 7 days; uploaded import files 90 days; raw `perf` points 7 days; locks at most 60 s; generated `voice` utterances 30 days after their last use; a `recon` key 30 days after its first write; a passkey 30 days after its last use; audio given to `voice/listen`, and its words, 30 days. Lists, variables, counters, the cleanup register, TOTP secrets, saved attachments and saved audio do not expire.
@@ -227,7 +228,7 @@ Different services put the thing you asked for in different fields. Read these, 
 | `perf/assert` | `pass` (boolean), `checks[]` | `pass: false` (200, or 412 with `strict=true`) |
 | `recon/expect`, `recon/confirm` | `match`, `status` (`matched` / `mismatched` / `reconciledByCount` / `short` / `over`), `expected`, `confirmed`; POST: `recorded`, `groups`, `paired`, `warnings` | 400 for an empty value |
 | `recon/get` | `expected`, `confirmed`, `matched`, `outstanding`, `unexpected`, `mismatched`, `ambiguousGroups`, `groups`, `reconciled`; with `value=`: `status`, `group` | `expected: 0`, `reconciled: false` (200); 404 for an unknown key without `wait` |
-| `recon/list` | `groups` (array: `value`, `status`, `shortBy`/`overBy`, `candidates`), `total` | `returned: 0`, `groups: []` (200) |
+| `recon/list` | `groups` (array: `value`, `status`, `shortBy`/`overBy`, `candidates`, `maxLatencyMs`, `expectedInfo`), `total` | `returned: 0`, `groups: []` (200) |
 | `recon/cyclepop` | `value`, `group` | `exhausted: true`, `group: null` (200) |
 
 ---
@@ -277,6 +278,9 @@ Different services put the thing you asked for in different fields. Read these, 
 | Wait for an asynchronous pipeline to finish processing what I submitted | `recon/get?key=…&wait=20` (repeat until `outstanding` is 0) |
 | Fail a pipeline unless every submission was processed correctly | `recon/get?key=…&strict=true` (412 when not reconciled) |
 | See which submissions were not processed, were processed wrongly, or were never submitted | `recon/list?key=…&status=unreconciled` (or `short` / `over` / `mismatched`; `format=csv` for a report) |
+| Keep a correlation id with each record without comparing it | `recon/expect?…&correlationid=<id>&info=correlationid` (and the same on `recon/confirm`) |
+| List only the submissions that took longer than N ms | `recon/list?key=…&slower=<N>` (up to 250,000 records under the key) |
+| Find the slow submissions in a run of more than 250,000 | Code in the test script: when `recon/confirm` returns a `latencyMs` over the limit, `lists/push` the record to a `…-slow` key — *Large runs* in 3.10 |
 | Measure how long a back end takes to process each submission | `recon/confirm?…&perfkey=<key>.lag`, then `perf/stats?key=<key>.lag` |
 | Have several checker scripts look up outstanding submissions one at a time | `recon/cyclepop` — recipe 4.19 |
 | Get spoken audio to play into a voice chatbot, phone menu or talk button | `voice/say` — see recipe 4.15 |
@@ -1710,12 +1714,29 @@ Every match key is a **group**, in one of five states:
 
 * **The simplest case needs only the value.** Expect each value, confirm each value, read the counts.
 * **Several records may share a key.** Then the result rests on counting, not pairing: `ambiguousGroups` in `recon/get` says how many groups that is. A `short` group with three `candidates` and `shortBy: 1` means one of those three was not processed — the service cannot say which.
-* **To check related values, add fields** to either call: any parameter other than `key`, `value`, `value64`, `ignorecase`, `suffix` and `perfkey` is a field (`&amount=120.00&status=lodged`). Fields are compared **only when the key is unique on both sides** (1 vs 1), because only then is the pairing certain. Fields given on one side only are ignored unless `recon/get` or `recon/list` name them in `fields=`. Numbers compare as numbers (`120.00` = `120`); everything else as exact text. Field names are lower-cased; an empty value means "not given"; the first record on each side keeps its fields.
+* **To check related values, add fields** to either call: any parameter other than `key`, `value`, `value64`, `ignorecase`, `suffix`, `info` and `perfkey` is a field (`&amount=120.00&state=lodged`). Fields are compared **only when the key is unique on both sides** (1 vs 1), because only then is the pairing certain. Fields given on one side only are ignored unless `recon/get` or `recon/list` name them in `fields=`. Numbers compare as numbers (`120.00` = `120`); everything else as exact text. Field names are lower-cased; an empty value means "not given". `expectedFields` / `confirmedFields` are the first record's on each side.
+* **To keep something without checking it** — a correlation id, a host, a trace id — send it as a parameter and name it in **`info=`**: `&correlationid=7f3c9a&info=correlationid`. It is saved with the record, shown in `recon/list` and `recon/get`, and returned when the other side matches, but never compared, so each side can send its own. **Without `info=`, a value that differs on the two sides makes the group `mismatched`.** Several names: `info=correlationid,host`.
 * **Matching is exact and case-sensitive** by default; spaces at either end are trimmed. For email addresses send `ignorecase=true`. **The first write to a key fixes `ignorecase` and `suffix`** for its life (asking for another value later is a 400).
 * **Order does not matter.** A confirmation that arrives first makes its group `over` until the expectation arrives.
 * Values containing `+`, `&`, `%` or `#` (e.g. `jane+test@…`): send `value64`, or URL-encode (`+` as `%2B`).
 * A key's data is deleted **30 days after its first write** (`expiresTime` in `recon/get`).
 * Every add is atomic: concurrent writers from many load generators never lose or double-count a record.
+
+**Large runs: more than 250,000 records.** `recon/list?slower=` and `fields=` read every record (distinct value) under the key, up to **250,000**, and take longer the more there are (`slower=` can take 10 to 20 seconds at the limit; `fields=` takes about twice as long and may time out above about 150,000). If you expect more than 250,000 records under a key, **do not rely on `slower=`: write code in the test script that stores very slow records as they are confirmed.** `recon/confirm` (GET) returns `latencyMs`, so this costs one comparison per record and one extra call per slow one:
+
+```
+r = GET {BASE_URL}/recon/confirm?key=run42-orders&value=<value>&perfkey=run42-orders.lag
+if r.latencyMs is present and r.latencyMs > 60000:
+    GET {BASE_URL}/lists/push?key=run42-orders-slow&value=<value>&latencyms=<r.latencyMs>
+
+After the run:
+    GET {BASE_URL}/lists/list?key=run42-orders-slow
+```
+
+* A POST to `recon/confirm` returns counts only, not each record's `latencyMs`: confirm with GET, or have the script time each record itself.
+* Choose a limit few records pass. Storing most of them only moves the problem.
+* These do **not** read the whole key and work at any size: `recon/expect`, `recon/confirm`, `recon/get` without `fields=`, `recon/list` without `slower=` or `fields=` (`status=short` for what never arrived), and `perf/stats` on the `perfkey` for percentiles.
+* Or use one key per part of the run (`run42-orders-h1`, `run42-orders-h2`), each under 250,000. Expect and confirm a record under the same key.
 
 **Choose a value that survives the pipeline.** Reconciliation only works on something both sides can see. If the system under test issues its own ids, put a token you control into a field it carries through (an email subject, a reference) — a `rand10` from `lists/codes` — and reconcile on that. If it only shows part of the value (a masked number), use `suffix=`.
 
@@ -1727,13 +1748,15 @@ Every match key is a **group**, in one of five states:
 | `value` / `value64` | * (GET) | One record's value. Up to 1000 bytes |
 | `suffix` | | Match on the last N characters (0–64). Only the first write to a key decides it. Default `0` (whole value) |
 | `ignorecase` | | Boolean. Match case-insensitively. Only the first write to a key decides it. Default `false` |
+| `info` | | Comma-separated names of other parameters (or body columns) that are kept and shown but never compared, e.g. `info=correlationid` |
 | `perfkey` | | A `perf` key: each record this call pairs records its processing lag (ms) there |
-| any other name | | A field of this record, e.g. `amount=120.00` |
+| any other name | | A field of this record, e.g. `amount=120.00` (compared, unless named in `info`) |
 
 ```
 GET {BASE_URL}/recon/expect?key=run42-signups&value=jane.doe@example.com&ignorecase=true
 GET {BASE_URL}/recon/expect?key=run42-sms&value=209829094&suffix=4
-GET {BASE_URL}/recon/expect?key=run42-orders&value=ORD-1001&amount=120.00&status=lodged
+GET {BASE_URL}/recon/expect?key=run42-orders&value=ORD-1001&amount=120.00&state=lodged
+GET {BASE_URL}/recon/expect?key=run42-orders&value=ORD-1002&amount=75.00&correlationid=7f3c9a&info=correlationid
 ```
 
 Response (200) — the second call:
@@ -1757,7 +1780,7 @@ Content-Type: text/plain
 * **CSV** — a header row with a column named `value`; the other columns are fields. Chosen when the `Content-Type` says csv or the first line contains `,` `;` tab or `|`.
 * **JSON** — `["a@x.com", "b@x.com"]`, or objects `[{"value": "ORD-1001", "amount": "120.00"}]` (other members are fields), or `{"values": [...]}`.
 
-With a body, `suffix` and `ignorecase` stay in the query string; fields go in the body. Response: `received`, `recorded`, `skipped` (with `warnings` naming each unusable item — the rest are still recorded), `groups` (distinct match keys in this call) and `paired` (records this call paired with the other side).
+With a body, `suffix`, `ignorecase` and `info` stay in the query string; fields go in the body (`info=cid` names the body's `cid` column). Response: `received`, `recorded`, `skipped` (with `warnings` naming each unusable item — the rest are still recorded), `groups` (distinct match keys in this call) and `paired` (records this call paired with the other side).
 
 #### `recon/confirm` (GET or POST) — record processed records
 
@@ -1771,8 +1794,11 @@ GET {BASE_URL}/recon/confirm?key=run42-orders&value=ORD-1001&amount=125.00&perfk
 Response (200) — the second call:
 ```json
 { "key": "run42-orders", "ignorecase": false, "suffix": 0, "value": "ORD-1001", "match": "ORD-1001", "status": "mismatched", "previousStatus": "short", "expected": 1, "confirmed": 1, "latencyMs": 41875,
-  "differences": [ { "field": "amount", "expected": "120.00", "confirmed": "125.00" } ] }
+  "differences": [ { "field": "amount", "expected": "120.00", "confirmed": "125.00" } ],
+  "expectedFields": { "amount": "120.00", "state": "lodged" }, "confirmedFields": { "amount": "125.00" } }
 ```
+
+The response carries what **both** sides were given, so a confirmation returns the expectation's `expectedInfo` (its correlation id) at the moment they match. When a side has several records under the key, `expectedRecords` / `confirmedRecords` list its first 20 one by one: `{value, timestampMs, fields, info}`. (GET only: a POST returns counts.)
 
 `latencyMs` appears when this record paired an expectation with a confirmation: ms since the key's first expectation (exact when the key is unique; for a shared key, measured from its first record). With `perfkey`, the same lag goes into `perf` (0 when the confirmation came first), so `perf/stats?key=run42-orders.lag` gives its percentiles and `perf/assert?key=run42-orders.lag&p95lt=60000` gates on it.
 
@@ -1786,12 +1812,12 @@ Response (200) — the second call:
 | `strict` | | Boolean; `true` = HTTP **412** (same body) unless `reconciled` is `true` |
 | `grace` | | Seconds. Unexpected records in groups that went `over` within this window are counted in `withinGrace` and do not stop `reconciled` |
 | `sla` | | Seconds. Adds `overdue`: outstanding records in groups first expected longer ago than this |
-| `fields` | | Comma-separated fields that must be present on both sides and agree in 1-vs-1 groups. Judges every group again (`source: "scan"`, up to 50,000 groups) and adds latency percentiles |
+| `fields` | | Comma-separated fields that must be present on both sides and agree in 1-vs-1 groups. Judges every group again (`source: "scan"`, up to 250,000 groups, but it may time out above about 150,000) and adds latency percentiles |
 
 ```
 GET {BASE_URL}/recon/get?key=run42-sms
 GET {BASE_URL}/recon/get?key=run42-sms&wait=20&strict=true
-GET {BASE_URL}/recon/get?key=run42-orders&fields=amount,status
+GET {BASE_URL}/recon/get?key=run42-orders&fields=amount,state
 GET {BASE_URL}/recon/get?key=run42-sms&value=xxxxx7377
 ```
 
@@ -1817,6 +1843,7 @@ Response (200):
 |---|---|---|
 | `key` | * | The reconciliation set |
 | `status` | | `matched`, `mismatched`, `reconciledByCount`, `short`, `over`, **`unreconciled`** (`short` + `over` + `mismatched`: the values still to reconcile), or `all` (default) |
+| `slower` | | Milliseconds. Only groups that took **more** than this to be confirmed (`maxLatencyMs`), slowest first. Works with `status`, `format` and paging |
 | `start` / `limit` | | Paging: `start` 1-based (default 1), `limit` 1–1000 (default 100); `start + limit` may reach 10,000 |
 | `format` | | `json` (default) or `csv` |
 | `fields` | | As in `recon/get`: judge every group against these fields |
@@ -1824,6 +1851,7 @@ Response (200):
 ```
 GET {BASE_URL}/recon/list?key=run42-sms&status=unreconciled&limit=1000
 GET {BASE_URL}/recon/list?key=run42-sms&status=short&format=csv&limit=1000
+GET {BASE_URL}/recon/list?key=run42-orders&slower=5000
 ```
 
 Response (200):
@@ -1831,13 +1859,15 @@ Response (200):
 { "key": "run42-sms", "status": "unreconciled", "total": 78, "start": 1, "returned": 78,
   "groups": [ { "value": "7377", "status": "short", "expected": 3, "confirmed": 2, "shortBy": 1,
                 "candidates": ["209857377", "209887377", "209937377"], "confirmedValues": ["xxxxx7377"],
-                "expectedTime": 1795680000, "confirmedTime": 1795680042, "latencyMs": 41875 }, … ] }
+                "expectedTime": 1795680000, "confirmedTime": 1795680042, "latencyMs": 41875, "maxLatencyMs": 58210 }, … ] }
 ```
 
 * `value` is the match key. `candidates` are the values the expected side gave under it (up to 100); `confirmedValues` the values the confirmed side gave, when they are not all among the candidates.
-* `expectedFields` / `confirmedFields` hold the first record's fields on each side; `differences` appears on a `mismatched` group.
-* Groups come oldest-in-their-state first (for `short`, the one `recon/cyclepop` handed out least recently first). `total` is the number of groups with that status.
-* The CSV has the columns `value,status,expected,confirmed,shortBy,overBy,candidates,confirmedValues,expectedTime,confirmedTime,latencyMs,differences` (candidates separated by spaces), then `expected.<field>` and `confirmed.<field>` for the fields on the page.
+* `expectedFields` / `confirmedFields` hold the first record's fields on each side, `expectedInfo` / `confirmedInfo` its `info` values; `differences` appears on a `mismatched` group. A side with several records also has `expectedRecords` / `confirmedRecords`: its first 20, each `{value, timestampMs, fields, info}`.
+* `latencyMs` is the first confirmation minus the first expectation. `maxLatencyMs` is the slowest pairing, measured from the first expectation: the same number unless several records share the key.
+* **`slower=5000`** lists only groups with `maxLatencyMs` above 5000, slowest first, and echoes `slowerMs`. A record that was never confirmed has no latency, so it is **not** listed: use `status=short`, or `sla=` on `recon/get`. Latency runs to the `recon/confirm` call, so confirming in batches or by polling adds that delay. It reads every group, up to 250,000 (`truncated: true` beyond that: some slow ones may then be missing), so it slows down as the key grows. Expecting more than 250,000? Store slow records from the test script instead: *Large runs*, above.
+* Without `slower`, groups come oldest-in-their-state first (for `short`, the one `recon/cyclepop` handed out least recently first). `total` is the number of groups with that status.
+* The CSV has the columns `value,status,expected,confirmed,shortBy,overBy,candidates,confirmedValues,expectedTime,confirmedTime,latencyMs,differences,maxLatencyMs` (candidates separated by spaces), then `expected.<field>` and `confirmed.<field>` (the first record's), then `expectedInfo.<name>` and `confirmedInfo.<name>` (every kept record's, separated by spaces) for the names on the page.
 
 #### `recon/cyclepop` — the next short key to check
 
@@ -2182,7 +2212,7 @@ GET {BASE_URL}/health/get
 Response (200):
 ```json
 {
-  "version": "1.4.0", "build": "20261120.0412", "commit": "a3f9c2e", "deployedTime": 1795672320,
+  "version": "1.5.0", "build": "20261120.0412", "commit": "a3f9c2e", "deployedTime": 1795672320,
   "region": "us-west-1", "baseUrl": "{BASE_URL}", "mailDomain": "{MAIL_DOMAIN}",
   "services": ["lists", "names", "lock", "mail", "sms", "webhook", "totp", "qr", "perf", "recon", "voice", "health", "trace"],
   "checkUrl": "{BASE_URL}/health/check",
@@ -2210,7 +2240,7 @@ Response (200):
 ```json
 {
   "status": "ok",
-  "version": "1.4.0", "build": "20261120.0412", "commit": "a3f9c2e", "deployedTime": 1795672320,
+  "version": "1.5.0", "build": "20261120.0412", "commit": "a3f9c2e", "deployedTime": 1795672320,
   "region": "us-west-1", "checkedTime": 1795680001, "ageSeconds": 12, "cached": true, "elapsedMs": 6140,
   "summary": "11 of 11 probes passed",
   "services": {
@@ -2427,7 +2457,7 @@ Note: as everywhere in this API, `user` is often an email address. If it contain
 | `{ROOT_URL}/llms.txt`, `{ROOT_URL}/.well-known/llms.txt` | This file |
 | `{ROOT_URL}/.well-known/api-catalog` | RFC 9727 API catalog |
 | `{ROOT_URL}/.well-known/endpoints` | Every service, action, method and summary, plus these discovery documents (JSON) |
-| `{ROOT_URL}/robots.txt` | Crawlers, AI assistants and AI agents are welcome everywhere |
+| `{ROOT_URL}/robots.txt` | AI assistants fetching for a person may call everything; automatic crawlers are welcome on the documents but asked not to call `/v1/` actions, because a GET can change state |
 
 If this file and the live `openapi.json` disagree, `openapi.json` wins.
 
@@ -2855,7 +2885,7 @@ assert r["found"], (r["text"], r["uncertain"])
    key = "recon-<run>"
 2. For each record the test submits (sign-up, order, email into the app):
    GET /v1/recon/expect?key=<key>&value=<email or reference>&ignorecase=true
-      (add fields to check later: &amount=120.00&status=lodged)
+      (add fields to check later: &amount=120.00&state=lodged)
    — or after submitting a batch: POST /v1/recon/expect?key=<key>&ignorecase=true  with one value per line
 3. For each record the test sees processed (an email caught by mail/pop, a webhook,
    a row returned by the app's API):
@@ -2896,6 +2926,8 @@ After the run:
       → outstanding, overdue (expected more than sla s ago, still not processed), reconciled
    GET /v1/perf/stats?key=<key>.lag&p=95,99                 → processing lag percentiles (ms)
    GET /v1/perf/assert?key=<key>.lag&p95lt=60000&strict=true
+   GET /v1/recon/list?key=<key>&slower=60000                → the ones over 60 s, slowest first
+                                                            (up to 250,000 records; for more, store them as they are confirmed: 3.10, Large runs)
    GET /v1/recon/get?key=<key>&strict=true&grace=30         → 412 unless reconciled
 ```
 
@@ -3026,6 +3058,8 @@ BROWSER REGISTERED IT, SCRIPT SIGNS IN
 | The transcript garbles speech that sounds fine | Wrong `hz` for raw samples (speech too fast or slow), or the wrong `language` | Play `playUrl` to check the speed; send the true sample rate; set `language` |
 | `voice/find` matches nothing with `exact=true` | `exact` searches capitals and punctuation as written | Drop `exact`, or add `ignorecase=true` |
 | 400 `'wait' is not a parameter of recon/expect` (or `strict`, `fields`, `status`…) | A `recon/get` URL was edited into `expect`/`confirm`, where every other parameter is a field | Remove the parameter |
+| `mismatched`, and the only difference is a correlation id | It was sent as a field on both sides, so it is compared | Name it in `info=` on either side: `&info=correlationid` |
+| 400 `info= cannot name …` | `info=` takes the names of other parameters, not values, and not `key`, `value`, … | `&correlationid=7f3c9a&info=correlationid` |
 | 400 `key '…' already matches values with ignorecase=…` (or `already matches on the last 4 characters`) | The first write to the key chose another `ignorecase` or `suffix` | Use a new key, or `recon/clear` it first |
 | 400 `key '…' was written by an earlier version of recon` | The key was made before recon matched by count | Use a new key, or `recon/clear` it |
 | 400 `status 'outstanding' is now 'short'` (or `'unexpected'` → `'over'`) | `recon/list` lists groups by their state | Use `short`, `over`, or `unreconciled` for both plus `mismatched` |

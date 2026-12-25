@@ -2,7 +2,7 @@
 
 > **Open source (MIT), not accepting contributions at this time.** Fork freely; see [CONTRIBUTING.md](CONTRIBUTING.md).
 
-**Status (v1.4.0):** deployed from a fresh clone into a brand-new AWS account and
+**Status (v1.5.2):** deployed from a fresh clone into a brand-new AWS account and
 checked end to end with [`scripts/test-deployment.ps1`](scripts/test-deployment.ps1);
 the offline test suite runs on every push. Deploying from GitHub Actions
 (`scripts/setup-github-deploy.ps1`) is new and has not yet been run against a real
@@ -28,7 +28,7 @@ https://api.<domain>/v1/<service>/<action>?param=value
 | `passkey` | A software authenticator: register passkeys and sign in with them from scripts (WebAuthn, ES256/EdDSA/RS256), with negative tests (tampered, wrong site, cloned key, no user verification) and keys a browser's virtual authenticator can load. Only for the relying parties in `-PasskeyRpIds` |
 | `qr` | QR codes as JSON (base64 PNG), SVG or an HTML page |
 | `perf` | Record response times, get percentiles and time series, gate a pipeline |
-| `recon` | Reconcile what a test submitted (`expect`) with what it saw processed (`confirm`), matched by count per key (`suffix=N` for full values against masked ones): outstanding / unexpected records, short / over / reconciled-by-count groups with their candidates, processing lag, and a gate |
+| `recon` | Reconcile what a test submitted (`expect`) with what it saw processed (`confirm`), matched by count per key (`suffix=N` for full values against masked ones): outstanding / unexpected records, short / over / reconciled-by-count groups with their candidates, processing lag (`slower=` lists the slow ones, up to 250,000 records per key; beyond that the test script should store them as it confirms), correlation ids and other information kept but not compared (`info=`), and a gate |
 | `voice` | Both halves of a spoken conversation, for testing voice interfaces. Say: text with `[tags]` for emotion, pace and pauses becomes audio (Amazon Polly), stored by content so every request replays byte for byte. Listen: audio becomes words (Amazon Transcribe), with `find` and `compare` to assert on what was said |
 
 Start here once deployed:
@@ -362,7 +362,9 @@ There is deliberately no authentication. What limits abuse:
   recon keys 30 days after their first write.
   Lists, variables, counters, the cleanup register, TOTP secrets, saved
   attachments, saved audio and the mail table do not expire.
-* `robots.txt` asks crawlers to stay out of `/v1/`.
+* `robots.txt` lets AI assistants acting for a person (`USER_AGENTS` in
+  `src/discovery.py`) call the whole API, and asks every other crawler to stay
+  out of `/v1/` except the documents.
 
 Anyone can read anything under a key they can guess — tell users to use a
 random key per run (`lists/codes` → `rand10`) and never to put real personal

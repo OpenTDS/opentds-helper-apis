@@ -1587,7 +1587,7 @@ Resources:
       Handler: recon.handler
       Code: ./src
       Role: !GetAtt ReconRole.Arn
-      MemorySize: 1024
+      MemorySize: 1769      # one full vCPU: a scan of a large key is CPU-bound
       Timeout: 29
       TracingConfig:
         Mode: !If [UseTracing, Active, PassThrough]
