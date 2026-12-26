@@ -18,6 +18,11 @@ to `/v1`.
   real deploy from `deploy.yml`. It needs no AWS credentials.
 - `pytest.ini`: `python -m pytest` still runs only the offline suite (`tests/`).
 
+### Fixed
+
+- `lists/list` refuses a fractional `start` (`start=1.5` is a 400, as documented)
+  instead of truncating it. Found by the live regression suite.
+
 ## 1.5.2 - 2026-12-25
 
 1.5.0 and 1.5.1 were not published separately; this entry covers everything since

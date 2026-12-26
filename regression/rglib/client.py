@@ -123,7 +123,14 @@ class Api:
             return r.status_code in (502, 503, 504)
 
     def spec_path(self, path):
-        p = urllib.parse.urlsplit(path).path if path.startswith('http') else path
+        """The document's path for a request: 'lists/pop', or a full URL such as a 'next' link."""
+        if path.startswith('http'):
+            p = urllib.parse.urlsplit(path).path
+            prefix = urllib.parse.urlsplit(self.base).path.rstrip('/')       # '/v1'
+            if prefix and p.lower().startswith(prefix.lower() + '/'):
+                p = p[len(prefix):]
+        else:
+            p = path
         return '/' + p.strip('/').lower()
 
     def check_contract(self, resp, path):

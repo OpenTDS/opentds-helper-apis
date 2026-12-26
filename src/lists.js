@@ -236,7 +236,7 @@ const LIST_WINDOW = 1000;              // indexes fetched per round
 
 async function doList(req) {
   const key = req.key();
-  const start = req.integer('start', { dflt: 1, lo: 1 });
+  const start = req.integer('start', { dflt: 1, lo: 1, whole: true });
   const limit = req.integer('limit', { dflt: Infinity, lo: 1 });
 
   const metaRes = await dynamo.get({ TableName: TABLES.records, Key: { key, index: 0 } });

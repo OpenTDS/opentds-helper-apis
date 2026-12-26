@@ -302,6 +302,19 @@ test('list with start/limit, then clear', async () => {
   assert.deepEqual(r.json.records.map((x) => x.index), [2, 3]);
   assert.equal(r.json.nextStart, 4);
 
+  // start must be a whole number: a fraction is refused, not truncated
+  for (const start of ['1.5', '0.5', '2x', '-']) {
+    r = await call('list', { key, start });
+    assert.equal(r.status, 400, `start=${start}`);
+    assert.equal(r.json.error, "'start' must be a whole number.");
+    assert.equal(r.json.received, start);
+  }
+  for (const [start, first] of [['2', 2], ['2.0', 2], ['0', 1], ['-3', 1], ['', 1]]) {
+    r = await call('list', { key, start });
+    assert.equal(r.status, 200, `start=${start}`);
+    assert.equal(r.json.start, first);
+  }
+
   r = await call('clear', { key });
   assert.equal(r.json.cleared, true);
   assert.equal(r.json.deleted, 5);

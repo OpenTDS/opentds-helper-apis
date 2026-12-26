@@ -155,11 +155,13 @@ class Req {
     throw new ApiError(400, `'${name}' must be true or false.`, { received: v });
   }
 
-  integer(name, { dflt = undefined, lo = undefined, hi = undefined } = {}) {
+  // A fraction is truncated (wait=1.5 is 1) unless whole is set, which makes it a 400.
+  integer(name, { dflt = undefined, lo = undefined, hi = undefined, whole = false } = {}) {
     const v = this.qs[name];
     if (v === undefined || v === null || String(v).trim() === '') return dflt;
-    const n = Math.trunc(Number(String(v).trim()));
-    if (!Number.isFinite(n)) throw new ApiError(400, `'${name}' must be a whole number.`, { received: v });
+    const given = Number(String(v).trim());
+    const n = Math.trunc(given);
+    if (!Number.isFinite(n) || (whole && n !== given)) throw new ApiError(400, `'${name}' must be a whole number.`, { received: v });
     if (lo !== undefined && n < lo) return lo;
     if (hi !== undefined && n > hi) return hi;
     return n;

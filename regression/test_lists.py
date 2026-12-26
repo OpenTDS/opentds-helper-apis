@@ -239,11 +239,7 @@ def test_list_without_paging_returns_every_record(api, five):
     assert [r['n'] for r in listing(api, five)['records']] == ['1', '2', '3', '4', '5']
 
 
-@pytest.mark.parametrize('start', [
-    pytest.param('1.5', marks=pytest.mark.xfail(strict=True, reason=(
-        'KNOWN: lists/list truncates start=1.5 to 1; llms.txt says start must be a whole number. '
-        'Fix the code (400) or the docs, then remove this mark.'))),
-    '2x', '-'])
+@pytest.mark.parametrize('start', ['1.5', '2x', '-'])
 def test_list_start_must_be_a_whole_number(api, five, start):
     r = api.get('lists/list', {'key': five, 'start': start})
     assert r.status == 400, r.describe()

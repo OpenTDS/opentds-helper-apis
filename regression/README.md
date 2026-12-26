@@ -63,8 +63,7 @@ Tests marked `xfail(strict=True)` record a place where the deployment and the
 documentation disagree. Each says which, and which to fix. `strict` means the
 test turns red once the behaviour changes, so the mark gets removed.
 
-- `test_list_start_must_be_a_whole_number[1.5]`: `lists/list` accepts
-  `start=1.5` (as 1); llms.txt says `start` must be a whole number.
+There are none at present.
 
 ## In GitHub Actions
 
