@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  One-off setup so GitHub Actions can deploy this repository into your AWS account.
+  One-off setup, per environment, so GitHub Actions can deploy this repository into an AWS account.
 
 .DESCRIPTION
   Run this once, from your own machine, with AWS credentials for the TARGET
@@ -12,16 +12,24 @@
      That creates (if needed) the provider and an IAM role that only GitHub
      Actions jobs from YOUR repository, running in the chosen environment,
      can assume. No AWS access keys are created or stored anywhere.
-  3. With the GitHub CLI (gh) signed in, it also creates the environment and
-     sets the repository variables the deploy workflow reads. Without gh it
-     prints the values to set by hand.
+  3. With the GitHub CLI (gh) signed in, it also creates the GitHub environment
+     and sets that ENVIRONMENT's variables (AWS_ROLE_ARN, AWS_REGION, DOMAIN,
+     STACK_NAME), so staging and production can live in different accounts and
+     regions. Without gh it prints the values to set by hand.
 
-  Afterwards: Actions tab -> "Deploy to AWS" -> Run workflow.
+  Run it once for each environment, signed in to THAT environment's account
+  (aws sso login / aws login): staging, then production. Each role trusts only
+  its own environment, so a staging job can never deploy to production.
+
+  Afterwards: Actions tab -> "Release" (staging -> regression -> approval ->
+  production), or "Deploy to AWS" for one environment.
 
 .EXAMPLE
-  .\scripts\setup-github-deploy.ps1 -Domain example.com
+  .\scripts\setup-github-deploy.ps1 -Environment staging -Domain staging.example.com
 .EXAMPLE
-  .\scripts\setup-github-deploy.ps1 -Domain example.com -Repository me/opentds-helper-apis -Region us-east-1
+  .\scripts\setup-github-deploy.ps1 -Environment production -Domain example.com -Region us-west-1
+.EXAMPLE
+  .\scripts\setup-github-deploy.ps1 -Environment staging -Domain example.com -Repository me/opentds-helper-apis
 #>
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Test Data Services Pty. Ltd.
@@ -29,10 +37,10 @@
 param(
     [string]$Domain,
     [string]$Repository,
-    [string]$Environment = 'aws-deploy',
+    [ValidateSet('staging', 'production')][string]$Environment = 'staging',
     [string]$Region = 'ap-southeast-2',
     [string]$StackName = 'testhelper-v1',
-    [string]$RoleStackName = 'testhelper-v1-github-deploy',
+    [string]$RoleStackName,
     [switch]$SkipGitHub
 )
 
@@ -66,12 +74,14 @@ if (-not $Repository) { $Repository = Read-Host 'GitHub repository (owner/repo)'
 if ($Repository -notmatch '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$') { throw "'$Repository' is not owner/repo." }
 if (-not $Domain) { $Domain = Read-Host 'Domain the API will use (e.g. example.com)' }
 $Domain = $Domain.Trim().TrimEnd('.').ToLowerInvariant()
+if (-not $RoleStackName) { $RoleStackName = "$StackName-github-$Environment" }
 
 $account = Invoke-Native aws sts get-caller-identity --query Account --output text
 Write-Host "`nAccount     $account"
 Write-Host "Region      $Region"
 Write-Host "Repository  $Repository (environment '$Environment')"
 Write-Host "API stack   $StackName for $Domain"
+Write-Host "Role stack  $RoleStackName"
 
 # ------------------------------------------------------------ IAM
 $providers = Invoke-Native aws iam list-open-id-connect-providers --query 'OpenIDConnectProviderList[].Arn' --output text
@@ -103,19 +113,26 @@ if (-not $SkipGitHub -and $gh) {
     Invoke-Native gh api --method PUT "repos/$Repository/environments/$Environment" | Out-Null
     Write-Host "Environment '$Environment' ready"
     foreach ($kv in $vars.GetEnumerator()) {
-        Invoke-Native gh variable set $kv.Key --body $kv.Value --repo $Repository | Out-Null
+        Invoke-Native gh variable set $kv.Key --body $kv.Value --repo $Repository --env $Environment | Out-Null
         Write-Host ("  variable {0,-13} = {1}" -f $kv.Key, $kv.Value)
     }
     Write-Host @"
 
-Optional: the SMS capture key (leave unset if you don't run capture handsets):
-  gh secret set SMS_DEVICE_KEYS --repo $Repository --env $Environment
-Recommended: add yourself as a required reviewer on the '$Environment' environment
-  (repository Settings -> Environments) so every deploy waits for your approval.
+SMS capture keys - choose one (the deploy stops until you do, so sms/receive is
+never switched off by accident):
+  gh secret set SMS_DEVICE_KEYS --repo $Repository --env $Environment     (the keys in sms-device-keys.txt, comma-separated)
+  gh variable set SMS_RECEIVE --body off --repo $Repository --env $Environment   (no capture handsets)
 "@
+    if ($Environment -eq 'production') {
+        Write-Host @"
+Production: in Settings -> Environments -> production, add yourself under
+'Required reviewers' and limit 'Deployment branches' to main. Every production
+deploy then waits for your approval, after staging has passed its regression.
+"@ -ForegroundColor Yellow
+    }
 } else {
-    Write-Host "`nSet these in GitHub (Settings -> Secrets and variables -> Actions -> Variables):" -ForegroundColor Yellow
+    Write-Host "`nCreate the environment '$Environment' (Settings -> Environments) and set these as its variables:" -ForegroundColor Yellow
     foreach ($kv in $vars.GetEnumerator()) { Write-Host ("  {0,-13} {1}" -f $kv.Key, $kv.Value) }
-    Write-Host "and create an environment named '$Environment' (Settings -> Environments)."
+    Write-Host "plus the secret SMS_DEVICE_KEYS, or the variable SMS_RECEIVE = off."
 }
-Write-Host "`nNext: Actions -> 'Deploy to AWS' -> Run workflow (tick 'check only' for a dry run first)." -ForegroundColor Green
+Write-Host "`nNext: Actions -> 'Deploy to AWS' -> Run workflow, environment '$Environment', 'check only' ticked for a dry run." -ForegroundColor Green

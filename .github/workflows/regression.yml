@@ -30,6 +30,10 @@ on:
       base_url:
         type: string
         required: false
+      label:
+        description: Names this run's results (e.g. staging, production)
+        type: string
+        required: false
   schedule:
     - cron: '17 16 * * *'     # 03:17 in Melbourne (AEDT); 02:17 in winter
 
@@ -37,7 +41,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: regression
+  group: regression-${{ inputs.label || github.event_name }}
   cancel-in-progress: false
 
 jobs:
@@ -48,7 +52,7 @@ jobs:
     timeout-minutes: 60
     env:
       OPENTDS_BASE_URL: ${{ inputs.base_url || vars.REGRESSION_BASE_URL || (vars.DOMAIN && format('https://api.{0}/v1', vars.DOMAIN)) || '' }}
-      OPENTDS_RUN_ID: gh${{ github.run_id }}-${{ github.run_attempt }}
+      OPENTDS_RUN_ID: gh${{ github.run_id }}-${{ github.run_attempt }}${{ inputs.label && format('-{0}', inputs.label) || '' }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -75,13 +79,15 @@ jobs:
 
       - name: Summary
         if: always()
-        run: python regression/summary.py >> "$GITHUB_STEP_SUMMARY"
+        run: |
+          echo "Deployment: $OPENTDS_BASE_URL" >> "$GITHUB_STEP_SUMMARY"
+          python regression/summary.py >> "$GITHUB_STEP_SUMMARY"
 
       - name: Keep the results
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: regression-results
+          name: regression-results${{ inputs.label && format('-{0}', inputs.label) || '' }}
           path: |
             regression-junit.xml
             regression-gate.json

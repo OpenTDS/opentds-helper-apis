@@ -228,56 +228,96 @@ Common options: `-Region`, `-StackName`, `-ApiHostLabel` (default `api`),
 second copy in the same account, change `-StackName` **and** `-BucketPrefix`.
 `Get-Help .\deploy.ps1 -Full` lists everything.
 
-## 3b. Deploy from GitHub Actions
+## 3b. Deploy from GitHub Actions: staging, then production
 
-> **New in 1.0.0 and not yet run against a real account.** Deploying from your machine
-> (3a) is the proven route. If you try this one, run it with "Check only" first.
+> **Not yet run against a real account.** Deploying from your machine (3a) is the
+> proven route. Set up staging first and run it with "Check only" before anything else.
 
-GitHub Actions signs in to AWS with **OpenID Connect**: AWS trusts tokens that
-GitHub issues to your repository's workflows, so no AWS access keys are ever
-stored in GitHub.
+GitHub Actions can run the whole release, with production reachable only through a
+green staging:
 
-**One-off setup**, from your machine, signed in to the target account as in 3a
-(the GitHub CLI is optional but saves the manual step; `winget install GitHub.cli`,
-then `gh auth login`):
-
-```powershell
-.\scripts\setup-github-deploy.ps1 -Domain example.com
+```
+offline tests -> deploy staging -> regression on staging
+              -> wait for your approval -> deploy production -> regression on production
 ```
 
-The script:
+Each step needs the one before it to pass. "Regression" is the full live suite in
+[`regression/`](../regression/README.md) with its recon gate, after the 52-test
+`test-deployment.ps1` smoke check.
+
+**Credentials.** GitHub signs in to AWS with **OpenID Connect**: AWS trusts tokens
+that GitHub issues to your repository's workflows, and swaps each one for
+credentials that last an hour. No AWS access keys are stored anywhere: GitHub
+holds only the role ARNs, which are not secret. You keep signing in yourself with
+`aws sso login` / `aws login`; you need that only for the one-off setup below.
+
+### One-off setup, per environment
+
+`staging` and `production` are **GitHub environments**. Each has its own AWS
+account (or the same one, if you prefer), region, domain and role. Run the setup
+script once for each, **signed in to that environment's account**. The GitHub CLI
+saves the manual steps: `winget install GitHub.cli`, then `gh auth login`.
+
+```powershell
+# signed in to the staging account
+.\scripts\setup-github-deploy.ps1 -Environment staging -Domain staging.example.com
+
+# signed in to the production account
+.\scripts\setup-github-deploy.ps1 -Environment production -Domain example.com -Region us-west-1
+```
+
+For each environment the script:
 
 1. reads your repository name from `git remote get-url origin`;
-2. deploys [`infra/github-deploy-role.yaml`](../infra/github-deploy-role.yaml),
-   which creates GitHub's identity provider in the account (or reuses the one
-   already there) and a role that **only** workflow jobs from your repository,
-   running in the `aws-deploy` environment, can assume;
-3. with `gh`, creates the `aws-deploy` environment and sets the repository
-   variables `AWS_ROLE_ARN`, `AWS_REGION`, `DOMAIN` and `STACK_NAME`. Without
-   `gh` it prints them for you to add under **Settings → Secrets and variables
-   → Actions → Variables**.
+2. deploys [`infra/github-deploy-role.yaml`](../infra/github-deploy-role.yaml) as
+   the stack `<StackName>-github-<environment>`. That creates GitHub's identity
+   provider in the account (or reuses the one already there) and a role that
+   **only** jobs from your repository **running in that environment** can assume.
+   A staging job can never deploy to production;
+3. with `gh`, creates the environment and sets **its** variables `AWS_ROLE_ARN`,
+   `AWS_REGION`, `DOMAIN` and `STACK_NAME`. Without `gh` it prints them for you to
+   add under **Settings → Environments → <name>**.
 
-**Strongly recommended:** in **Settings → Environments → aws-deploy**, add
-yourself as a **required reviewer**. Every deploy then waits for your approval.
+Then, for each environment, decide about SMS capture handsets. The deploy stops
+until you do, because an empty key list switches `sms/receive` off:
 
-**Deploy:** **Actions → Deploy to AWS → Run workflow**. "Check only" is ticked
-by default, which gives the same dry run as `-CheckOnly`. Read the log, then
-run it again with the box unticked to deploy. To deploy on every push to
-`main` as well, uncomment the `push:` trigger in
-[`.github/workflows/deploy.yml`](../.github/workflows/deploy.yml).
+```powershell
+gh secret set SMS_DEVICE_KEYS --env production      # paste the keys from sms-device-keys.txt, comma-separated
+gh variable set SMS_RECEIVE --body off --env staging    # or: no capture handsets here
+```
 
-Optional repository variables, passed to `deploy.ps1` only when set:
-`EMAIL_SEND_ALLOWED_DOMAINS`, `EMAIL_SEND_ALLOWED_TO`,
-`SMS_SEND_ALLOWED_NUMBERS`. Optional **environment secret** `SMS_DEVICE_KEYS`:
-the capture-handset keys (leave it unset if you don't run handsets; that turns
-`sms/receive` off).
+**Protect production.** In **Settings → Environments → production**:
 
-**What the role can do:** it has AWS's `PowerUserAccess` policy (every service
-except IAM), plus IAM rights limited to roles whose names start with the stack
-name. That is enough to build and update this stack. It can't create users,
-access keys, or roles for anything else. You can tighten it further for your
-account by editing `infra/github-deploy-role.yaml` and re-running the setup
-script.
+- **Required reviewers**: add yourself. The release then waits after staging's
+  regression until you approve.
+- **Deployment branches**: `main` only.
+
+Optional environment variables, passed to `deploy.ps1` only when set:
+`EMAIL_SEND_ALLOWED_DOMAINS`, `EMAIL_SEND_ALLOWED_TO`, `SMS_SEND_ALLOWED_NUMBERS`.
+Everything else (allow-lists, throttles, passkey sites, voice settings) is read back
+from each stack, as with a deploy from your machine.
+
+The nightly regression run tests the URL in the **repository** variable
+`REGRESSION_BASE_URL`; set it to staging's (`https://api.staging.example.com/v1`).
+
+### Running it
+
+- **One environment:** **Actions → Deploy to AWS → Run workflow**, choose the
+  environment. "Check only" is ticked by default: the same dry run as
+  `-CheckOnly`. Untick it to deploy; a real deploy is followed by the smoke check
+  and the regression suite.
+- **The release:** **Actions → Release → Run workflow**. To release on every push
+  to `main`, set the repository variable `RELEASE_ON_PUSH` to `true`.
+
+Prove it in this order: staging with "Check only", staging for real (check the
+regression job and its summary), then production with "Check only", then a full
+Release.
+
+**What the role can do:** AWS's `PowerUserAccess` policy (every service except
+IAM), plus IAM rights limited to roles whose names start with the stack name.
+That is enough to build and update this stack. It can't create users, access
+keys, or roles for anything else. Tighten it for your account by editing
+`infra/github-deploy-role.yaml` and re-running the setup script.
 
 ## 4. After the first deploy
 
@@ -368,7 +408,8 @@ stack.
 | `api.<domain> is already an API Gateway custom domain owned by something else` | Another stack uses that hostname. Use `-ApiHostLabel` or a different domain. |
 | A receipt rule set is already active | Only one can be active per region. Choose **A** to add this stack's rule to it; `-Yes` and Actions do that automatically. |
 | `mail/send` returns 502 | SES is still in the sandbox. See step 4. |
-| Actions: `Not authorized to perform sts:AssumeRoleWithWebIdentity` | The role trusts an exact `owner/repo` and environment, and case matters. Re-run the setup script from your own clone, and check the job uses the `aws-deploy` environment. |
+| Actions: `Not authorized to perform sts:AssumeRoleWithWebIdentity` | The role trusts an exact `owner/repo` and environment, and case matters. Re-run `setup-github-deploy.ps1 -Environment <name>` from your own clone, signed in to that environment's account, and check that the environment's `AWS_ROLE_ARN` is the role from that run. |
+| Actions: "set the secret SMS_DEVICE_KEYS ... or the variable SMS_RECEIVE=off" | Each environment must say whether capture handsets post to it: set the secret to the keys in `sms-device-keys.txt`, or the variable `SMS_RECEIVE` to `off`. |
 | Actions: `Set repository variable(s): …` | Run the setup script, or add the variables by hand. |
 | `Python was not found; run without arguments to install from the Microsoft Store` | Windows' placeholder `python.exe`, not a real Python. Harmless: `deploy.ps1` notices and skips the docs check with a warning. Install Python 3 to enable it. |
 | `Discovery documents are stale` | You edited `docs/`; run `python tools/build_docs.py` and commit the result. |

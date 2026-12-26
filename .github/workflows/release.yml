@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Test Data Services Pty. Ltd.
+#
+# The release pipeline. Production is only reached through a green staging:
+#
+#   offline tests  ->  deploy staging  ->  regression on staging
+#                  ->  (wait for approval)  ->  deploy production  ->  regression on production
+#
+# Each step needs the one before it to pass. Staging and production are GitHub
+# environments, each with its own AWS account, role and settings
+# (scripts/setup-github-deploy.ps1 -Environment staging|production). The wait
+# for approval is the 'production' environment's 'Required reviewers' rule.
+#
+# Runs by hand (Actions -> Release -> Run workflow). To release on every push to
+# main as well, set the repository variable RELEASE_ON_PUSH to true.
+name: Release
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  id-token: write   # the deploy jobs exchange GitHub's OIDC token for AWS credentials
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  tests:
+    if: ${{ github.event_name == 'workflow_dispatch' || vars.RELEASE_ON_PUSH == 'true' }}
+    uses: ./.github/workflows/test.yml
+
+  staging:
+    needs: tests
+    uses: ./.github/workflows/deploy.yml
+    with:
+      environment: staging
+
+  production:
+    needs: staging
+    uses: ./.github/workflows/deploy.yml
+    with:
+      environment: production

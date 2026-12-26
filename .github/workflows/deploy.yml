@@ -1,58 +1,87 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Test Data Services Pty. Ltd.
 #
-# Deploys the stack into YOUR AWS account with short-lived OIDC credentials.
-# One-off setup: scripts/setup-github-deploy.ps1 (see docs/deployment.md).
+# Deploys the stack into ONE environment's AWS account with short-lived OIDC
+# credentials, then checks it: test-deployment.ps1 (52 tests) and the full live
+# regression suite (regression.yml). release.yml calls this for staging, then
+# production. Run it by hand for a single environment.
 #
-# Repository variables (Settings -> Secrets and variables -> Actions):
-#   AWS_ROLE_ARN   required  role created by the setup script
-#   DOMAIN         required  e.g. example.com (public Route 53 zone in the account)
-#   AWS_REGION     optional  default ap-southeast-2 (must support SES receiving)
+# One-off setup per environment: scripts/setup-github-deploy.ps1 -Environment
+# staging|production (see docs/deployment.md). It sets these ENVIRONMENT
+# variables (Settings -> Environments -> <name>):
+#   AWS_ROLE_ARN   required  the role in that environment's account
+#   DOMAIN         required  e.g. example.com (public Route 53 zone in that account)
+#   AWS_REGION     optional  default ap-southeast-2
 #   STACK_NAME     optional  default testhelper-v1
 #   EMAIL_SEND_ALLOWED_DOMAINS / EMAIL_SEND_ALLOWED_TO / SMS_SEND_ALLOWED_NUMBERS
 #                  optional  passed to deploy.ps1 only when set; otherwise the
 #                            deployed stack keeps its current values
-# Environment secret (environment 'aws-deploy'):
-#   SMS_DEVICE_KEYS optional  comma-separated capture-handset keys; unset = sms/receive off
+# and, one or the other:
+#   SMS_DEVICE_KEYS  secret    comma-separated capture-handset keys
+#   SMS_RECEIVE      variable  'off': no capture handsets (sms/receive disabled)
 name: Deploy to AWS
 
 on:
   workflow_dispatch:
     inputs:
+      environment:
+        description: Environment to deploy
+        type: choice
+        options: [staging, production]
+        default: staging
       check_only:
         description: Check only (dry run - report what a deploy would do, change nothing)
         type: boolean
         default: true
-  # To deploy on every push to main as well, uncomment:
-  # push:
-  #   branches: [main]
+  workflow_call:
+    inputs:
+      environment:
+        type: string
+        required: true
+      check_only:
+        type: boolean
+        default: false
+    outputs:
+      base_url:
+        description: The deployed API's base URL
+        value: ${{ jobs.deploy.outputs.base_url }}
 
 permissions:
   id-token: write   # lets the job request the OIDC token AWS exchanges for credentials
   contents: read
 
-concurrency:
-  group: deploy-${{ vars.STACK_NAME || 'testhelper-v1' }}
-  cancel-in-progress: false
-
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    environment: aws-deploy
+    environment: ${{ inputs.environment }}
+    concurrency:
+      group: deploy-${{ inputs.environment }}
+      cancel-in-progress: false
     timeout-minutes: 60
+    outputs:
+      base_url: ${{ steps.url.outputs.base_url }}
     steps:
-      - name: Check repository variables
+      - name: Check the environment's settings
         env:
+          ENVIRONMENT: ${{ inputs.environment }}
           AWS_ROLE_ARN: ${{ vars.AWS_ROLE_ARN }}
           DOMAIN: ${{ vars.DOMAIN }}
+          SMS_DEVICE_KEYS: ${{ secrets.SMS_DEVICE_KEYS }}
+          SMS_RECEIVE: ${{ vars.SMS_RECEIVE }}
         run: |
           missing=""
           [ -n "$AWS_ROLE_ARN" ] || missing="$missing AWS_ROLE_ARN"
           [ -n "$DOMAIN" ] || missing="$missing DOMAIN"
           if [ -n "$missing" ]; then
-            echo "::error::Set repository variable(s):$missing - run scripts/setup-github-deploy.ps1 (docs/deployment.md)."
+            echo "::error::Environment '$ENVIRONMENT' is missing variable(s):$missing - run scripts/setup-github-deploy.ps1 -Environment $ENVIRONMENT (docs/deployment.md)."
             exit 1
           fi
+          # An empty key list switches sms/receive off, so that must be a decision, not an accident.
+          if [ -z "$SMS_DEVICE_KEYS" ] && [ "$SMS_RECEIVE" != "off" ]; then
+            echo "::error::Environment '$ENVIRONMENT': set the secret SMS_DEVICE_KEYS (the keys in sms-device-keys.txt), or the variable SMS_RECEIVE=off if no capture handsets post to it."
+            exit 1
+          fi
+          echo "Deploying to $ENVIRONMENT: $DOMAIN"
 
       - uses: actions/checkout@v7
 
@@ -65,7 +94,7 @@ jobs:
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION || 'ap-southeast-2' }}
-          role-session-name: gha-${{ github.run_id }}
+          role-session-name: gha-${{ inputs.environment }}-${{ github.run_id }}
 
       - name: deploy.ps1
         shell: pwsh
@@ -77,7 +106,7 @@ jobs:
           EMAIL_SEND_ALLOWED_TO: ${{ vars.EMAIL_SEND_ALLOWED_TO }}
           SMS_SEND_ALLOWED_NUMBERS: ${{ vars.SMS_SEND_ALLOWED_NUMBERS }}
           SMS_DEVICE_KEYS: ${{ secrets.SMS_DEVICE_KEYS }}
-          CHECK_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.check_only }}
+          CHECK_ONLY: ${{ inputs.check_only }}
         run: |
           $a = @{
             Domain        = $env:DOMAIN
@@ -92,9 +121,9 @@ jobs:
           if ($env:CHECK_ONLY -eq 'true')      { $a.CheckOnly = $true }
           ./deploy.ps1 @a
 
-      # After a real deploy, check every service end to end (fails the job if any test fails).
-      - name: test-deployment.ps1
-        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.check_only) }}
+      - name: Base URL
+        id: url
+        if: ${{ !inputs.check_only }}
         shell: pwsh
         env:
           DOMAIN: ${{ vars.DOMAIN }}
@@ -104,18 +133,28 @@ jobs:
           $base = aws cloudformation describe-stacks --stack-name $env:STACK_NAME --region $env:REGION `
             --query "Stacks[0].Outputs[?OutputKey=='BaseUrl'].OutputValue" --output text
           if (-not $base -or $base -eq 'None') { $base = "https://api.$($env:DOMAIN)/v1" }
-          ./scripts/test-deployment.ps1 -BaseUrl $base -ResultFile test-results.json
+          "base_url=$base" >> $env:GITHUB_OUTPUT
+          Write-Host "Deployed: $base"
+
+      # Quick end-to-end smoke check (52 tests); the full suite runs in the next job.
+      - name: test-deployment.ps1
+        if: ${{ !inputs.check_only }}
+        shell: pwsh
+        run: ./scripts/test-deployment.ps1 -BaseUrl '${{ steps.url.outputs.base_url }}' -ResultFile test-results.json
 
       - name: Keep the test results
-        if: ${{ always() && !(github.event_name == 'workflow_dispatch' && inputs.check_only) }}
+        if: ${{ always() && !inputs.check_only }}
         uses: actions/upload-artifact@v7
         with:
-          name: test-deployment-results
+          name: test-deployment-results-${{ inputs.environment }}
           path: test-results.json
           if-no-files-found: ignore
 
-  # After a real deploy, the full live regression suite (regression.yml).
+  # The full live regression suite against what was just deployed (recon gate included).
   regression:
     needs: deploy
-    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.check_only) }}
+    if: ${{ !inputs.check_only }}
     uses: ./.github/workflows/regression.yml
+    with:
+      base_url: ${{ needs.deploy.outputs.base_url }}
+      label: ${{ inputs.environment }}

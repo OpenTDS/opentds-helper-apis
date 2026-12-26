@@ -17,6 +17,19 @@ to `/v1`.
 - `.github/workflows/regression.yml` runs it by hand, nightly, and after every
   real deploy from `deploy.yml`. It needs no AWS credentials.
 - `pytest.ini`: `python -m pytest` still runs only the offline suite (`tests/`).
+- `.github/workflows/release.yml`: the release pipeline. Offline tests, deploy
+  to staging, the live regression on staging, then (after approval on the
+  `production` environment) deploy to production and its regression. Staging
+  and production are GitHub environments with their own AWS accounts and roles.
+- `deploy.yml` takes the environment as an input and can be called by
+  `release.yml`; `setup-github-deploy.ps1 -Environment staging|production` sets
+  up one environment (its own role stack and environment-scoped variables).
+
+### Changed
+
+- A GitHub deploy now stops unless the environment either has the secret
+  `SMS_DEVICE_KEYS` or the variable `SMS_RECEIVE=off`: an empty key list
+  switches `sms/receive` off, so that must be a decision, not an accident.
 
 ### Fixed
 
