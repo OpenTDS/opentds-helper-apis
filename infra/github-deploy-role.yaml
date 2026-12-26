@@ -13,6 +13,14 @@ Parameters:
     Description: >-
       owner/repo of YOUR copy, exactly as GitHub spells it (case matters),
       e.g. OpenTDS/opentds-helper-apis.
+  GitHubSubjectPrefix:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^repo:[A-Za-z0-9_.-]+@[0-9]+/[A-Za-z0-9_.-]+@[0-9]+$'
+    Description: >-
+      The repository as GitHub's immutable subject claims name it,
+      repo:<owner>@<owner id>/<repo>@<repo id>. GitHub uses this form for newer
+      repositories; the setup script looks the ids up. Blank = name-only claims.
   GitHubEnvironment:
     Type: String
     Default: staging
@@ -37,6 +45,7 @@ Parameters:
 
 Conditions:
   MakeProvider: !Equals [!Ref CreateOidcProvider, 'true']
+  HasImmutableSubject: !Not [!Equals [!Ref GitHubSubjectPrefix, '']]
 
 Resources:
   GitHubOidcProvider:
@@ -64,7 +73,13 @@ Resources:
             Condition:
               StringEquals:
                 token.actions.githubusercontent.com:aud: sts.amazonaws.com
-                token.actions.githubusercontent.com:sub: !Sub 'repo:${GitHubRepository}:environment:${GitHubEnvironment}'
+                # Either form of the subject, for this repository AND environment only:
+                # name-only (repo:owner/repo:...) or immutable (repo:owner@id/repo@id:...).
+                token.actions.githubusercontent.com:sub: !If
+                  - HasImmutableSubject
+                  - - !Sub '${GitHubSubjectPrefix}:environment:${GitHubEnvironment}'
+                    - !Sub 'repo:${GitHubRepository}:environment:${GitHubEnvironment}'
+                  - - !Sub 'repo:${GitHubRepository}:environment:${GitHubEnvironment}'
       # PowerUserAccess covers every service the stack uses but no IAM. The
       # inline policy adds IAM for this stack's own roles only, so the role
       # cannot create users, keys or roles for anything else.

@@ -76,10 +76,28 @@ if (-not $Domain) { $Domain = Read-Host 'Domain the API will use (e.g. example.c
 $Domain = $Domain.Trim().TrimEnd('.').ToLowerInvariant()
 if (-not $RoleStackName) { $RoleStackName = "$StackName-github-$Environment" }
 
+# GitHub names newer repositories by their immutable ids in OIDC tokens
+# (repo:owner@<id>/repo@<id>:...). The role trusts that form as well as the name-only one.
+$subjectPrefix = ''
+try {
+    $info = Invoke-RestMethod "https://api.github.com/repos/$Repository" -Headers @{ 'User-Agent' = 'setup-github-deploy' }
+    $subjectPrefix = "repo:$($info.owner.login)@$($info.owner.id)/$($info.name)@$($info.id)"
+    $Repository = $info.full_name          # exactly as GitHub spells it
+} catch {
+    if (Get-Command gh -ErrorAction SilentlyContinue) {
+        try {
+            $ids = (Invoke-Native gh api "repos/$Repository" --jq '.owner.login + "@" + (.owner.id|tostring) + "/" + .name + "@" + (.id|tostring)')
+            if ($ids) { $subjectPrefix = "repo:$ids" }
+        } catch { }
+    }
+}
+if (-not $subjectPrefix) { Write-Warning "Could not look up $Repository on GitHub: the role will trust name-only subject claims only." }
+
 $account = Invoke-Native aws sts get-caller-identity --query Account --output text
 Write-Host "`nAccount     $account"
 Write-Host "Region      $Region"
 Write-Host "Repository  $Repository (environment '$Environment')"
+if ($subjectPrefix) { Write-Host "Subject     ${subjectPrefix}:environment:$Environment (or the name-only form)" }
 Write-Host "API stack   $StackName for $Domain"
 Write-Host "Role stack  $RoleStackName"
 
@@ -98,7 +116,7 @@ Write-Host "`n== Deploying $RoleStackName" -ForegroundColor Cyan
 & aws cloudformation deploy --template-file infra/github-deploy-role.yaml --stack-name $RoleStackName `
     --region $Region --capabilities CAPABILITY_IAM --no-fail-on-empty-changeset `
     --parameter-overrides "GitHubRepository=$Repository" "GitHubEnvironment=$Environment" `
-    "StackName=$StackName" "CreateOidcProvider=$createProvider"
+    "StackName=$StackName" "CreateOidcProvider=$createProvider" "GitHubSubjectPrefix=$subjectPrefix"
 if ($LASTEXITCODE -ne 0) { throw "Deploying $RoleStackName failed - see its events in the CloudFormation console." }
 
 $roleArn = Invoke-Native aws cloudformation describe-stacks --stack-name $RoleStackName --region $Region `

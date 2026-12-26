@@ -30,6 +30,10 @@ to `/v1`.
 - A GitHub deploy now stops unless the environment either has the secret
   `SMS_DEVICE_KEYS` or the variable `SMS_RECEIVE=off`: an empty key list
   switches `sms/receive` off, so that must be a decision, not an accident.
+- The GitHub deploy role also trusts GitHub's **immutable** OIDC subject
+  (`repo:<owner>@<id>/<repo>@<id>:environment:<name>`), which newer repositories
+  use; `setup-github-deploy.ps1` looks the ids up. When AWS refuses the token,
+  `deploy.yml` now prints the token's `sub` and `aud` to compare with the role.
 
 ### Fixed
 
