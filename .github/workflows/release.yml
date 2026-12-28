@@ -38,9 +38,11 @@ jobs:
     uses: ./.github/workflows/deploy.yml
     with:
       environment: staging
+    secrets: inherit    # without this, the environment's own secrets (SMS_DEVICE_KEYS) arrive empty
 
   production:
     needs: staging      # the deploy, the regression suite AND the load test: all must pass
     uses: ./.github/workflows/deploy.yml
     with:
       environment: production
+    secrets: inherit
