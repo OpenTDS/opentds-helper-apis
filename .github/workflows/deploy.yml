@@ -166,7 +166,13 @@ jobs:
       - name: test-deployment.ps1
         if: ${{ !inputs.check_only }}
         shell: pwsh
-        run: ./scripts/test-deployment.ps1 -BaseUrl '${{ steps.url.outputs.base_url }}' -ResultFile test-results.json
+        env:
+          BASE_URL: ${{ steps.url.outputs.base_url }}
+          HAS_SMS_KEYS: ${{ secrets.SMS_DEVICE_KEYS != '' }}
+        run: |
+          $a = @{ BaseUrl = $env:BASE_URL; ResultFile = 'test-results.json' }
+          if ($env:HAS_SMS_KEYS -ne 'true') { $a.NoSmsReceive = $true }     # deployed with SMS_RECEIVE=off
+          ./scripts/test-deployment.ps1 @a
 
       - name: Keep the test results
         if: ${{ always() && !inputs.check_only }}

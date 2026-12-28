@@ -35,6 +35,9 @@ to `/v1`.
 
 ### Changed
 
+- `test-deployment.ps1 -NoSmsReceive`: for a deployment without SMS device keys, where
+  `sms/receive` answers 403 (disabled) and not 401. `deploy.yml` uses it when the
+  environment has no `SMS_DEVICE_KEYS`.
 - A GitHub deploy now stops unless the environment either has the secret
   `SMS_DEVICE_KEYS` or the variable `SMS_RECEIVE=off`: an empty key list
   switches `sms/receive` off, so that must be a decision, not an accident.

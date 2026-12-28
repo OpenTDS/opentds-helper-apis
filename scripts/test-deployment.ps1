@@ -27,6 +27,10 @@
 .EXAMPLE
   .\scripts\test-deployment.ps1 -Domain example.com -Only lists,mail -ResultFile results.json
 .EXAMPLE
+  .\scripts\test-deployment.ps1 -Domain staging.example.com -NoSmsReceive
+  (a deployment with no SMS device keys: sms/receive must say it is disabled. Without
+  this switch a deployment that has lost its keys fails the check.)
+.EXAMPLE
   ..\scripts\test-deployment.ps1 -BaseUrl (terraform output -raw base_url)
   (from the terraform folder, after terraform apply)
 #>
@@ -43,7 +47,8 @@ param(
     [string[]]$Skip,
     [int]$MailWaitSeconds = 60,
     [int]$TimeoutSeconds = 35,
-    [string]$ResultFile
+    [string]$ResultFile,
+    [switch]$NoSmsReceive
 )
 
 $ErrorActionPreference = 'Stop'
@@ -499,8 +504,10 @@ if (Test-Group 'sms') {
     Test-Step sms 'real send to an unregistered number is refused' {
         Get-Json (Invoke-Api 'sms/send' @{ number = $number }) 403 | Out-Null
     }
-    Test-Step sms 'receive without the device key is refused' {
-        Get-Json (Invoke-Api 'sms/receive' @{ number = $number } -Method POST -Body '{"sender":"x","body":"y"}') 401 | Out-Null
+    # 401: device keys exist and this caller has none. 403: no keys are configured, so it is switched off.
+    $refusal = if ($NoSmsReceive) { 403 } else { 401 }
+    Test-Step sms $(if ($NoSmsReceive) { 'receive is disabled (no device keys)' } else { 'receive without the device key is refused' }) {
+        Get-Json (Invoke-Api 'sms/receive' @{ number = $number } -Method POST -Body '{"sender":"x","body":"y"}') $refusal | Out-Null
     }
 }
 
