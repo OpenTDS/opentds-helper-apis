@@ -1,0 +1,2 @@
+# The load test needs only Locust (no AWS credentials).
+locust>=2.32,<3

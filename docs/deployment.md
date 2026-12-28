@@ -237,13 +237,16 @@ GitHub Actions can run the whole release, with production reachable only through
 green staging:
 
 ```
-offline tests -> deploy staging -> regression on staging
-              -> wait for your approval -> deploy production -> regression on production
+offline tests -> deploy staging -> regression + load test on staging, together
+              -> wait for your approval -> deploy production -> the same two on production
 ```
 
 Each step needs the one before it to pass. "Regression" is the full live suite in
 [`regression/`](../regression/README.md) with its recon gate, after the 52-test
-`test-deployment.ps1` smoke check.
+`test-deployment.ps1` smoke check. "Load test" is the ten-minute
+[`loadtest/`](../loadtest/README.md), with 20 users unless the **repository** variable
+`LOADTEST_USERS` says otherwise. The "Deploy to AWS" workflow refuses a real production
+deploy, so in GitHub this pipeline is the only way there.
 
 **Credentials.** GitHub signs in to AWS with **OpenID Connect**: AWS trusts tokens
 that GitHub issues to your repository's workflows, and swaps each one for
@@ -289,7 +292,7 @@ gh variable set SMS_RECEIVE --body off --env staging    # or: no capture handset
 **Protect production.** In **Settings → Environments → production**:
 
 - **Required reviewers**: add yourself. The release then waits after staging's
-  regression until you approve.
+  regression and load test until you approve.
 - **Deployment branches**: `main` only.
 
 Optional environment variables, passed to `deploy.ps1` only when set:
@@ -304,8 +307,8 @@ The nightly regression run tests the URL in the **repository** variable
 
 - **One environment:** **Actions → Deploy to AWS → Run workflow**, choose the
   environment. "Check only" is ticked by default: the same dry run as
-  `-CheckOnly`. Untick it to deploy; a real deploy is followed by the smoke check
-  and the regression suite.
+  `-CheckOnly`. Untick it to deploy staging; a real deploy is followed by the smoke
+  check, then the regression suite and the load test. Production can only be checked here.
 - **The release:** **Actions → Release → Run workflow**. To release on every push
   to `main`, set the repository variable `RELEASE_ON_PUSH` to `true`.
 

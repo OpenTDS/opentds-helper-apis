@@ -2,9 +2,11 @@
 # Copyright (c) 2026 Test Data Services Pty. Ltd.
 #
 # Deploys the stack into ONE environment's AWS account with short-lived OIDC
-# credentials, then checks it: test-deployment.ps1 (52 tests) and the full live
-# regression suite (regression.yml). release.yml calls this for staging, then
-# production. Run it by hand for a single environment.
+# credentials, then checks it: test-deployment.ps1 (52 tests), then the full live
+# regression suite (regression.yml) and the load test (loadtest.yml) at the same time.
+# Both must pass. release.yml calls this for staging, then production. Run it by hand
+# for staging, or for a check-only run of either: a real production deploy is refused
+# unless it comes from release.yml, so that it always follows a green staging.
 #
 # One-off setup per environment: scripts/setup-github-deploy.ps1 -Environment
 # staging|production (see docs/deployment.md). It sets these ENVIRONMENT
@@ -68,7 +70,16 @@ jobs:
           DOMAIN: ${{ vars.DOMAIN }}
           SMS_DEVICE_KEYS: ${{ secrets.SMS_DEVICE_KEYS }}
           SMS_RECEIVE: ${{ vars.SMS_RECEIVE }}
+          CHECK_ONLY: ${{ inputs.check_only }}
         run: |
+          # GITHUB_WORKFLOW_REF names the workflow that was started, not this one when it is called.
+          if [ "$ENVIRONMENT" = "production" ] && [ "$CHECK_ONLY" != "true" ]; then
+            case "$GITHUB_WORKFLOW_REF" in
+              */.github/workflows/release.yml@*) ;;
+              *) echo "::error::Production is deployed only by the Release workflow, after staging has passed its regression and load test. (A check-only run is allowed here.)"
+                 exit 1 ;;
+            esac
+          fi
           missing=""
           [ -n "$AWS_ROLE_ARN" ] || missing="$missing AWS_ROLE_ARN"
           [ -n "$DOMAIN" ] || missing="$missing DOMAIN"
@@ -170,6 +181,16 @@ jobs:
     needs: deploy
     if: ${{ !inputs.check_only }}
     uses: ./.github/workflows/regression.yml
+    with:
+      base_url: ${{ needs.deploy.outputs.base_url }}
+      label: ${{ inputs.environment }}
+
+  # The ten-minute load test, at the same time as the regression suite. If either fails,
+  # this workflow fails, and release.yml goes no further.
+  loadtest:
+    needs: deploy
+    if: ${{ !inputs.check_only }}
+    uses: ./.github/workflows/loadtest.yml
     with:
       base_url: ${{ needs.deploy.outputs.base_url }}
       label: ${{ inputs.environment }}

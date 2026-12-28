@@ -3,8 +3,8 @@
 #
 # The release pipeline. Production is only reached through a green staging:
 #
-#   offline tests  ->  deploy staging  ->  regression on staging
-#                  ->  (wait for approval)  ->  deploy production  ->  regression on production
+#   offline tests  ->  deploy staging  ->  regression + load test on staging, together
+#                  ->  (wait for approval)  ->  deploy production  ->  the same two on production
 #
 # Each step needs the one before it to pass. Staging and production are GitHub
 # environments, each with its own AWS account, role and settings
@@ -40,7 +40,7 @@ jobs:
       environment: staging
 
   production:
-    needs: staging
+    needs: staging      # the deploy, the regression suite AND the load test: all must pass
     uses: ./.github/workflows/deploy.yml
     with:
       environment: production

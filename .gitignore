@@ -39,3 +39,6 @@ tests/private-words.txt
 # live regression results
 regression-gate.json
 regression-junit.xml
+
+# load test results
+loadtest-results/

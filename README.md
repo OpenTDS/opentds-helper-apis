@@ -429,6 +429,17 @@ python -m pytest regression --base-url https://api.<your-domain>/v1 -n 4
 GitHub Actions runs it after every deploy and nightly. See
 [regression/README.md](regression/README.md).
 
+### Load test
+
+`loadtest/` is a ten-minute Locust load test of a deployed API, reconciled through `recon`:
+
+```
+python -m pip install -r loadtest/requirements.txt
+python loadtest/run.py --base-url https://api.<your-domain>/v1 --users 20
+```
+
+In GitHub it runs after every deploy, alongside the regression suite, or by hand (Actions -> Load test). See [loadtest/README.md](loadtest/README.md).
+
 ## Known limitations / decisions to revisit
 
 * `lists/clear` removes records only; variables, counters and the cleanup

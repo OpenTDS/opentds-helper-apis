@@ -1,0 +1,82 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Test Data Services Pty. Ltd.
+#
+# The ten-minute load test (loadtest/) against a DEPLOYED Test Helper API.
+# It calls the public API only: no AWS credentials are needed.
+#
+# Runs by hand (Actions -> Load test -> Run workflow), and after every real deploy:
+# deploy.yml calls it alongside the regression suite. The deployment is, in order:
+#   the base_url input  ->  repository variable REGRESSION_BASE_URL  ->  https://api.<DOMAIN>/v1
+#
+# The namespace of everything the run writes comes from GitHub's own GITHUB_RUN_ID and
+# GITHUB_RUN_ATTEMPT (loadtest/ltlib.py), which every step can read without being passed them.
+name: Load test
+
+on:
+  workflow_dispatch:
+    inputs:
+      base_url:
+        description: Deployment to test (blank = REGRESSION_BASE_URL, or https://api.<DOMAIN>/v1)
+        required: false
+      users:
+        description: Users in the main load, about one iteration a second each (blank = LOADTEST_USERS, or 20)
+        required: false
+      state_seconds:
+        description: Seconds in each of the six states
+        required: false
+        default: '90'
+  workflow_call:
+    inputs:
+      base_url:
+        type: string
+        required: false
+      users:
+        type: string
+        required: false
+      state_seconds:
+        type: string
+        default: '90'
+      label:
+        description: Names this run's results (e.g. staging, production)
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: loadtest-${{ inputs.label || github.event_name }}
+  cancel-in-progress: false
+
+jobs:
+  loadtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      OPENTDS_BASE_URL: ${{ inputs.base_url || vars.REGRESSION_BASE_URL || (vars.DOMAIN && format('https://api.{0}/v1', vars.DOMAIN)) || '' }}
+      USERS: ${{ inputs.users || vars.LOADTEST_USERS || '20' }}
+      STATE_SECONDS: ${{ inputs.state_seconds || '90' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: loadtest/requirements.txt
+      - run: pip install -r loadtest/requirements.txt
+
+      - name: Load test
+        run: |
+          if [ -z "$OPENTDS_BASE_URL" ]; then
+            echo "::error::No deployment: set the repository variable REGRESSION_BASE_URL (or DOMAIN), or pass base_url."
+            exit 1
+          fi
+          python loadtest/run.py --users "$USERS" --state-seconds "$STATE_SECONDS"
+
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: loadtest-results${{ inputs.label && format('-{0}', inputs.label) || '' }}
+          path: loadtest-results/
+          if-no-files-found: ignore

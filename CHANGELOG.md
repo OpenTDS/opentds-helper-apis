@@ -9,6 +9,14 @@ to `/v1`.
 
 ### Added
 
+- `loadtest/`: a ten-minute Locust load test of a deployed API. One script creates
+  the data and moves the run through its states, one generates the load, and one
+  watches `recon` throughout; the run fails if anything ends short or is ever
+  over. See `loadtest/README.md`.
+- `.github/workflows/loadtest.yml` runs it by hand and after every real deploy, at the
+  same time as the regression suite. It needs no AWS credentials. A release reaches
+  production only if both pass on staging, and `deploy.yml` refuses a real production
+  deploy that does not come from `release.yml`.
 - `regression/`: a live regression suite that checks a deployed API over HTTPS
   (610 tests; `lists` covered in depth, the other services to follow). Every
   response is validated against the OpenAPI document, and every test is
