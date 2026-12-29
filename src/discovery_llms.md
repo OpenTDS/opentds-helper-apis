@@ -1,6 +1,6 @@
 # Test Helper API v1
 
-> A free, no-login HTTP API that gives software tests the things they usually have to fake: queues of test data, throwaway email inboxes, SMS capture, webhook capture, locks, TOTP codes, passkey sign-ups and sign-ins, QR codes, realistic personas, performance statistics, reconciliation of what a test submitted against what was processed, and both halves of a spoken conversation with a voice interface: saying things to it, and hearing what it says back. A `health` service reports the deployed build and self-tests every service end to end. Every endpoint is a plain URL you can open in a browser.
+> A free, no-login HTTP API that gives software tests the things they usually have to fake: queues of test data, throwaway email inboxes, SMS capture, webhook capture, locks, TOTP codes, passkey sign-ups and sign-ins, signed JSON Web Tokens, QR codes, realistic personas, performance statistics, reconciliation of what a test submitted against what was processed, and both halves of a spoken conversation with a voice interface: saying things to it, and hearing what it says back. A `health` service reports the deployed build and self-tests every service end to end. Every endpoint is a plain URL you can open in a browser.
 
 Base URL: `{BASE_URL}`
 
@@ -38,7 +38,7 @@ Every example in this file is a complete URL. Replace the values after `=` with 
 ```
 
 * Everything in the path is lower case, single words, no hyphens, no underscores, no camelCase.
-* Services: `lists`, `names`, `lock`, `mail`, `sms`, `webhook`, `totp`, `passkey`, `qr`, `perf`, `recon`, `voice`, `health`, `trace`.
+* Services: `lists`, `names`, `lock`, `mail`, `sms`, `webhook`, `totp`, `passkey`, `jwt`, `qr`, `perf`, `recon`, `voice`, `health`, `trace`.
 * `GET /v1` returns a JSON index of all services.
 * `GET /v1/<service>` returns a JSON list of that service's actions.
 * Path segments are matched case-insensitively too (`/v1/lists/LIST` works), but always write them lower case.
@@ -48,7 +48,7 @@ Every example in this file is a complete URL. Replace the values after `=` with 
 ### 1.2 HTTP methods
 
 * **Every endpoint answers GET.** You can drive the whole API with nothing but URLs. When in doubt, use GET.
-* Twelve endpoints also accept a request body with POST: `lists/import`, `mail/send`, `mail/attachments/save`, `passkey/register`, `passkey/sign`, `recon/expect`, `recon/confirm`, `voice/say`, `voice/save`, `voice/listen`, `voice/find`, `voice/compare`. For these the query-string parameters are identical in GET and POST; POST just lets you send a large body.
+* Fifteen endpoints also accept a request body with POST: `lists/import`, `mail/send`, `mail/attachments/save`, `passkey/register`, `passkey/sign`, `jwt/keys/save`, `jwt/sign`, `jwt/verify`, `recon/expect`, `recon/confirm`, `voice/say`, `voice/save`, `voice/listen`, `voice/find`, `voice/compare`. For these the query-string parameters are identical in GET and POST; POST just lets you send a large body.
 * `webhook/receive` accepts ANY method (GET, POST, PUT, PATCH, DELETE…) because it is the target your system-under-test calls.
 * `sms/receive` is POST only and needs a secret header (see Section 3.5). Normal callers never use it.
 * All other endpoints ignore the method: a POST with query parameters behaves exactly like the GET.
@@ -87,7 +87,7 @@ These names mean the same thing in every service.
 | `address` | An email address. This is the mail catcher's namespace. Case-insensitive. |
 | `name` | A named item inside a key: a variable or a counter. |
 | `user` | A user inside a key (`totp`, `passkey`). |
-| `ref` | A handle the API gave you earlier that you pass back: an import reference, a received-attachment reference, a lock reference, a generated utterance (`v…`), a listening (`h…`). Never invent one. |
+| `ref` | A handle the API gave you earlier that you pass back: an import reference, a received-attachment reference, a lock reference, a generated utterance (`v…`), a listening (`h…`), a key's signing reference (`j…`: secret). Never invent one. |
 | `value` | The thing being stored. |
 | `text` / `text64` | Literal text (a QR payload, a search term, the words to speak, the words expected to be heard). |
 | `wait` | Seconds to hold the request open waiting for something to happen. Range 0–20 (0–25 for `lists/import`). `wait=0` returns immediately. Default 0, except `voice/listen`, `voice/find` and `voice/compare`, where it is 20: they have nothing to return until the audio is transcribed. |
@@ -118,8 +118,9 @@ The same verb means the same thing in every service.
 | `delete` | Delete one item. |
 | `acquire` / `release` | Take / give back a lock. |
 | `send` / `receive` | Outbound / inbound message. |
-| `register` / `sign` | Create a passkey / sign in with one (`passkey` only): answer the application's registration or sign-in challenge as an authenticator would. |
-| `save` | Store a file. |
+| `register` / `sign` | Create a passkey / sign in with one (`passkey`): answer the application's registration or sign-in challenge as an authenticator would. `jwt/sign` signs claims and returns a token. |
+| `create` / `verify` | Make a key pair and keep it / say whether a token is good (`jwt` only). |
+| `save` | Store a file, or a private key (`jwt/keys/save`). |
 | `say` | Turn text into spoken audio (`voice` only). The same request always returns the same stored audio. |
 | `listen` | Turn audio into the words spoken in it (`voice` only). The same audio is transcribed once. |
 | `find` | Search inside stored content: a file's text, or the words heard in audio. |
@@ -159,11 +160,12 @@ Load-test tools count non-2xx responses as failures, so these common situations 
 
 ### 1.10 Things that ARE errors
 
-* A named thing that does not exist (`lists/vars/get`, `totp/get`, `mail/attachments/get`, `passkey/get`, an unknown `names` region; `passkey/sign` when no passkey under the key fits) → **404**.
+* A named thing that does not exist (`lists/vars/get`, `totp/get`, `mail/attachments/get`, `passkey/get`, an unknown `names` region; `passkey/sign` when no passkey under the key fits; any `jwt` call for a deleted or unknown key) → **404**.
 * Not permitted (`mail/send` with a `from` outside the mail domain or a `to` that is not allowed; `sms/send` to an unregistered number; `sms/mocksend` to a registered one; a `passkey` call for a relying party not on the deployment's list) → **403**, with the allowed values or a `hint` in the body.
 * A conflict `passkey` will not resolve by guessing → **409**: `passkey/sign` when several passkeys fit (the body lists `candidates`), `passkey/register` when the options exclude a passkey the key already holds, or the key already holds 100.
 * Too fast (`sms/send` more than once per 10 s per handset) → **429** with `retryAfterSeconds`.
 * A password-protected PDF opened without the right password → **422** with `passwordRequired` or `passwordIncorrect`.
+* An encrypted private key given to `jwt/keys/save` without its password, or with the wrong one → the same **422**.
 * `voice/say` with `strict=true` and a tag the engine cannot render → **422** with the `tags` that would not be heard.
 * `voice/say` needing new synthesis after the deployment's daily budget is used up → **429** with `budgetExhausted: true` (audio already stored still works). `voice/listen` has a daily budget of its own, with the same 429.
 * Audio the transcriber cannot make words of (`voice/listen`, `voice/find`, `voice/compare`) → **422** with `state: "failed"` and the reason in `detail`.
@@ -188,7 +190,7 @@ with extra fields when they help: `hint` (what to do instead), `allowed` (the va
 * **Speed is of the essence.** These endpoints are called from inside running tests, so each call is meant to answer quickly and do one small thing. Do not use them as a data warehouse: anything that has to read a whole large key at the end of a run gets slower as the key grows, and fails at 29 seconds. When a run will produce more data than a limit below, have the test script pick out and store what matters **as it happens** (for slow records, see *Large runs* in 3.10).
 * The gateway gives up at 29 seconds, so `wait` is capped at 20 s (25 s for `lists/import`).
 * A request body is capped at about 4 MB. Anything larger (up to 50 MB for list imports, 100 MB for mail attachments) must go to S3 via an `upload/url` presigned POST.
-* Received email and its attachments are kept 7 days; uploaded import files 90 days; raw `perf` points 7 days; locks at most 60 s; generated `voice` utterances 30 days after their last use; a `recon` key 30 days after its first write; a passkey 30 days after its last use; audio given to `voice/listen`, and its words, 30 days. Lists, variables, counters, the cleanup register, TOTP secrets, saved attachments and saved audio do not expire.
+* Received email and its attachments are kept 7 days; uploaded import files 90 days; raw `perf` points 7 days; locks at most 60 s; generated `voice` utterances 30 days after their last use; a `recon` key 30 days after its first write; a passkey 30 days after its last use; audio given to `voice/listen`, and its words, 30 days. Lists, variables, counters, the cleanup register, TOTP secrets, `jwt` keys, saved attachments and saved audio do not expire.
 * One `voice/say` utterance is at most 3000 characters. Audio POSTed to `voice/listen` is at most 4096 KB (about 87 s of 24 kHz samples, 131 s at 16 kHz; much longer as MP3).
 
 ### 1.12 Where the answer is in the response
@@ -219,6 +221,9 @@ Different services put the thing you asked for in different fields. Read these, 
 | `passkey/register` | `credential` (object: post it to the application), `credentialId` | 403 (site not allowed), 409 |
 | `passkey/sign` | `credential` (object: post it to the application), `signCount` | 404 (no passkey fits), 409 (several fit: `candidates`) |
 | `passkey/get` | `privateKey`, `publicKeyPem`, `cdp` | 404 |
+| `jwt/keys/create`, `jwt/keys/save` | `ref` (secret: store it now), `issuer`, `jwksUrl` | 400, 422 (encrypted key) |
+| `jwt/sign` | `token` (or the whole body with `format=token`) | 404 (no such key) |
+| `jwt/verify` | `valid`, `reasons` | `valid: false` (200) |
 | `qr/get` | `png` / `dataUri` (json) or the image (svg) | — |
 | `perf/stats` | count, mean, `p<nn>` fields | `count: 0` |
 | `voice/say`, `voice/get` | `data` (base64 audio) or `url`; plus `ref`, `text`, `durationMs`, `tags[]` | 404 for an unknown `ref`/`key` |
@@ -269,6 +274,9 @@ Different services put the thing you asked for in different fields. Read these, 
 | Many virtual users signing in with passkeys | `passkey/sign` with passkeys registered once — recipe 4.22 |
 | Check the application refuses a bad passkey response (tampered, replayed, wrong site, cloned key, no user verification) | `passkey/sign` with `corrupt=`, `uv=false` or `counter=` — the table at the end of 3.14 |
 | Use a passkey a script registered in a browser test, or the reverse | `passkey/get` (its `cdp` form) / `passkey/set` — recipe 4.23 |
+| Get a signed JWT (ID token or access token) with claims I choose, without logging in | `jwt/sign`, with a key from `jwt/keys/save` or `jwt/keys/create` — recipe 4.24 |
+| Check the application refuses a bad token (expired, tampered, unsigned, unknown key) | `jwt/sign` with `corrupt=`, `life=-60` or `delay=` — the table at the end of 3.15 |
+| Find out why a token is refused | `jwt/verify` |
 | Generate a QR code image | `qr/get` |
 | Record response times and get percentiles | `perf/add` then `perf/stats` |
 | Fail a pipeline if performance is too slow | `perf/assert` |
@@ -2443,7 +2451,94 @@ Note: as everywhere in this API, `user` is often an email address. If it contain
 
 ---
 
-### 3.15 Discovery documents
+### 3.15 `jwt` — signed JSON Web Tokens (JWT), standing in for an identity provider
+
+**Concept.** An application that trusts an identity provider accepts any token signed by that provider's private key. To test it without logging in, a script needs a token signed by a key the application trusts. There are two ways:
+
+* **The environment's own key.** Its team shares the private key; save it here with the `kid` their JWKS uses, and sign with the `iss` they use. The application needs no change. Test environments only: never a production key.
+* **A key made here.** `jwt/keys/create` makes one and publishes its public half. Configure the application to trust the `issuer` (OpenID Connect discovery) or the `jwksUrl` in the response.
+
+**Two names per key.** `ref` is the **signing reference**: secret, starting with `j`, shown only once. Anyone who has it can sign. `id` is public, and is in the issuer and JWKS addresses; it cannot sign. **Store `ref` when you get it: it cannot be recovered.** Keep it in your test tool's or pipeline's secrets, not in the script.
+
+**Life.** Tokens last `life` seconds (default 3600), at most `maxLifeSeconds` at `GET {BASE_URL}/jwt` (86400 unless the deployment changed it). An `exp` claim cannot go past that either. Keys do not expire: `jwt/keys/delete` removes one.
+
+#### `jwt/keys/save` (GET or POST) — keep a private key
+
+| Param | Req | Meaning |
+|---|---|---|
+| (body) / `privatekey64` | * | The private key: PEM (PKCS#8, PKCS#1, SEC1, encrypted or not), a JWK, a JWKS holding one private key, or DER in base64. RSA 2048–4096, EC P-256/P-384/P-521, Ed25519 |
+| `kid` | | Key id for the token header and the JWKS. Default: a JWK's own `kid`, else the key's RFC 7638 thumbprint |
+| `alg` | | Default algorithm. Default: a JWK's own `alg`, else `RS256` for RSA, or the one the curve fixes |
+| `password` | | For an encrypted key |
+
+```
+POST {BASE_URL}/jwt/keys/save?kid=dev-idp-2026
+<body: the text of the key file, as it is>
+```
+
+→ `ref` (secret), `id`, `kid`, `alg`, `algorithms`, `issuer`, `jwksUrl`, `openidConfigurationUrl`, `publicKeyPem`, `publicKeyJwk`. The private key is never returned. `{BASE_URL}/jwt/keys/upload` is a browser page that does the same (`jwt/keys/upload`). For a `.pfx`: `openssl pkcs12 -in file.pfx -nocerts -nodes -out key.pem`.
+
+#### `jwt/keys/create` — make a key pair and keep it
+
+`alg` (`RS256` default, `RS384`, `RS512`, `PS256`, `PS384`, `PS512`, `ES256`, `ES384`, `ES512`, `EdDSA`), `bits` (RSA: `2048` default, `3072`, `4096`), `kid`. The response is that of `keys/save`, plus `privateKeyPem`, shown only this once.
+
+```
+{BASE_URL}/jwt/keys/create?alg=RS256
+```
+
+#### `jwt/sign` (GET or POST) — sign claims, get a token
+
+| Param | Req | Meaning |
+|---|---|---|
+| `ref` | * | The signing reference |
+| (body) / `claims64` | * | The claims: a JSON object |
+| `life` | | Seconds the token lasts. Default 3600. Negative: it expired that long ago |
+| `delay` | | Seconds until it becomes valid (`nbf`) |
+| `alg` | | Another algorithm the key can use (RSA keys: any RS or PS) |
+| `typ` | | The `typ` header. Default `JWT`; `at+jwt` for an access token |
+| `header64` | | More header fields: a JSON object in base64 |
+| `corrupt` | | Make a token the application must refuse (table below) |
+| `format` | | `json` (default), or `token`: the body is only the token |
+
+```
+POST {BASE_URL}/jwt/sign?ref=<ref>&life=600
+{"sub": "ann", "aud": "my-app", "email": "ann@example.com", "roles": ["tester"]}
+```
+
+```json
+{ "id": "5d2f0c7a9b1e4d3f6a80", "kid": "dev-idp-2026", "alg": "RS256", "token": "eyJhbGciOi…", "header": { "alg": "RS256", "typ": "JWT", "kid": "dev-idp-2026" }, "claims": { "iss": "{BASE_URL}/jwt/5d2f0c7a9b1e4d3f6a80", "iat": 1767052800, "nbf": 1767052800, "exp": 1767053400, "jti": "…", "sub": "ann", "aud": "my-app", "email": "ann@example.com", "roles": ["tester"] }, "issuedTime": 1767052800, "expiresTime": 1767053400, "lifeSeconds": 600, "corrupt": null, "warnings": [] }
+```
+
+`iss`, `iat`, `nbf`, `exp` and `jti` are filled in unless your claims have them. A claim of `null` is left out (`"jti": null`), except `exp`: every token expires. Send `iss` when you sign with an environment's own key.
+
+#### `jwt/verify` (GET or POST) — is a token good, and if not, why
+
+The token as the body or in `token`; optional `id` or `ref` (which key; by default the token's own issuer says), `iss`, `aud`, `leeway` (0–300 s). Always 200: `valid`, `signatureValid`, `reasons[]`, `header`, `claims`.
+
+#### `jwt/keys/get` — public details; `jwt/keys/delete` — remove a key
+
+`jwt/keys/get?id=…` (or `ref`) returns what `keys/save` did, without `ref`. `jwt/keys/delete?ref=…` stops the key signing and makes its public addresses a 404.
+
+#### `jwt/{id}/jwks.json` and `jwt/{id}/.well-known/openid-configuration` — for the application
+
+The public key set, and the OpenID Connect discovery document. You do not call these: you give the application `issuer` or `jwksUrl`. There is no sign-in page and no token endpoint: this service makes tokens, it does not run a login.
+
+**Negative tests.** Each token below must be refused by the application:
+
+| To test that it refuses | Use |
+|---|---|
+| A changed signature | `corrupt=signature` |
+| Claims changed after signing | `corrupt=payload` |
+| A key that is not in the JWKS | `corrupt=key` |
+| An unknown `kid` | `corrupt=kid` |
+| An unsigned token (`alg: none`) | `corrupt=none` |
+| An expired token | `life=-60` |
+| A token that is not valid yet | `delay=300` |
+| Another audience or issuer | your own `aud` or `iss` claim |
+
+---
+
+### 3.16 Discovery documents
 
 | URL | What |
 |---|---|
@@ -3022,6 +3117,26 @@ BROWSER REGISTERED IT, SCRIPT SIGNS IN
 
 * Selenium has the same through its virtual authenticator API (`Credential.createResidentCredential` takes the id, rpId, PKCS#8 private key, user handle and counter that `passkey/get` returns).
 
+### 4.24 Call an application as any user, with tokens you sign
+
+```
+ONCE, BY A PERSON (or the cycle's initiation script)
+1a. The environment team shares its private key:
+      POST {BASE_URL}/jwt/keys/save?kid=<the kid in their JWKS>     body: the key   → ref
+1b. Or make a key:  jwt/keys/create  → ref, issuer, jwksUrl
+      and configure the application to trust the issuer (or the jwksUrl)
+2.  Store ref with the pipeline's secrets
+
+IN EVERY SCRIPT
+3.  POST {BASE_URL}/jwt/sign?ref=<ref>&life=900&format=token
+      body: {"iss": "<their issuer, for 1a>", "sub": "<user>", "aud": "<the application>", ...}  → the token
+4.  Call the application with  Authorization: Bearer <token>
+```
+
+* Take the users from a list (`lists/pop` or `lists/cyclepop`) and put their fields in the claims.
+* Under load, sign once per virtual user and use the token until shortly before it expires, as a real client would. Signing on every request tests this API as much as the application.
+* If the application refuses a good token, `jwt/verify` with `aud=` and `iss=` set to what it expects shows which part does not match. After that, check that it can reach `jwksUrl` from where it runs.
+
 ## 5. Errors and troubleshooting
 
 | Symptom | Likely cause | Fix |
@@ -3033,6 +3148,8 @@ BROWSER REGISTERED IT, SCRIPT SIGNS IN
 | 409 from `passkey/sign` with `candidates` | Several passkeys under the key fit a usernameless sign-in | Add `user=` or `credentialid=` |
 | The application rejects every `passkey` credential | The `origin` is not the one it expects (most often: its pages are on a subdomain), or it requires attestation or particular authenticator models | Pass `origin=https://<the app's page host>`; attestation is always `none` |
 | The application says the counter went backwards | Two virtual users signed in with the same device-bound (`synced=false`) passkey at once | Keep the default `synced=true`, or give each virtual user its own passkey |
+| The application refuses every token from `jwt/sign` | It does not trust the key (wrong `kid`, issuer or JWKS address), or expects another `aud`, `alg` or claim | `jwt/verify?iss=…&aud=…`, and compare `header` and `claims` with a real token |
+| The signing reference (`ref`) of a `jwt` key is lost | It is shown once and not stored | Save or create the key again |
 | 400 `error` mentions a parameter | Missing or malformed parameter | Read `hint`; check spelling; check required `*` params |
 | 400 about `key` | Invalid characters, or starts with the wrong character | Letters, digits, `. _ - : @ + =` only; start with letter/digit/`+`; `+` as `%2B` |
 | 403 from `mail/send` | `from` not at `{MAIL_DOMAIN}`, or `to` not allowed | Send from `@{MAIL_DOMAIN}`; send to `@{MAIL_DOMAIN}` or an allow-listed address (the body lists them) |
@@ -3158,6 +3275,8 @@ BROWSER REGISTERED IT, SCRIPT SIGNS IN
 * **Passkey** — a key pair held by an authenticator for one site (relying party) and one user; the application keeps only the public key. `passkey` holds the private key for your script.
 * **Relying party (rpId)** — the site a passkey belongs to, named by a domain (`testthis.now`). A passkey for one rpId is useless on any other.
 * **Discoverable passkey** — one the authenticator can offer without being told the user name (a usernameless sign-in).
+* **JWT (JSON Web Token)** — a set of claims (who the user is, for whom, until when) signed by an issuer. Anyone can read it; only the holder of the private key can make one.
+* **JWKS** — the public keys an issuer publishes, by `kid`, so applications can check its tokens.
 * **Registered handset** — a real phone running the capture app, able to receive real texts and post them to `sms/receive`.
 * **Mocked** — an SMS that was simulated with `sms/mocksend` rather than received by a handset.
 * **Epoch seconds** — whole seconds since 1970-01-01 UTC. `1760054400` is 2025-10-10 00:00:00 UTC. Not milliseconds.

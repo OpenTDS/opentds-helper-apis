@@ -129,6 +129,7 @@ class FakeApi:
         self.broken = {}         # service -> callable(action, qs) returning (status, body)
         self.delay = {}          # service -> seconds to sleep before answering
         self.log = []
+        self.jwt, self.body, self.bad_token = None, '', False
         self.traces = []         # the X-Amzn-Trace-Id each probe request carried
 
     def __call__(self, method, url, body=None, headers=None, timeout=10):
@@ -153,6 +154,8 @@ class FakeApi:
                 hdrs['X-Build'] = self.build[service]
             return health.Resp(res['statusCode'], hdrs, res['body'])
         else:
+            if service == 'jwt' and body:
+                self.body = body.decode('utf-8')
             status, out = getattr(self, 'fake_' + service)(action, qs)
         hdrs = {'Content-Type': 'application/json', 'X-Build': self.build.get(service, BUILD)}
         return health.Resp(status, hdrs, json.dumps(out))
@@ -181,6 +184,29 @@ class FakeApi:
             return 200, {'key': k, 'value': self.counters[k]}
         if action == 'counters/get':
             return 200, {'key': k, 'value': self.counters.get(k, 0)}
+        raise AssertionError(action)
+
+    def fake_jwt(self, action, qs):
+        # jwt is Node (tests/node/jwt.test.js): enough of it to run the probe's own checks.
+        from passkey_crypto import KeyPair, b64url, der_children, der_parse
+        base = 'https://api.example.com/v1/jwt/' + 'a' * 20
+        if action == 'keys/create':
+            self.jwt = KeyPair.generate('es256')
+            return 200, {'ref': 'j' + '1' * 40, 'id': 'a' * 20, 'issuer': base, 'jwksUrl': base + '/jwks.json'}
+        if action == 'sign':
+            claims = {'iss': base, **json.loads(self.body)}
+            part = '.'.join(b64url(json.dumps(x).encode()) for x in ({'alg': 'ES256', 'kid': 'health-check'}, claims))
+            (_, r), (_, s) = der_children(der_parse(self.jwt.sign((part if not self.bad_token else 'x').encode()))[1])
+            sig = b''.join(int.from_bytes(x, 'big').to_bytes(32, 'big') for x in (r, s))
+            return 200, {'token': part + '.' + b64url(sig)}
+        if action.endswith('/openid-configuration'):
+            return 200, {'issuer': base, 'jwks_uri': base + '/jwks.json'}
+        if action.endswith('/jwks.json'):
+            x, y = (b64url(v.to_bytes(32, 'big')) for v in self.jwt.pub)
+            return 200, {'keys': [{'kty': 'EC', 'crv': 'P-256', 'x': x, 'y': y, 'kid': 'health-check'}]}
+        if action == 'keys/delete':
+            self.jwt = None
+            return 200, {'id': 'a' * 20, 'deleted': True}
         raise AssertionError(action)
 
     def fake_mail(self, action, qs):
@@ -336,7 +362,7 @@ def test_check_all_ok_then_cached(api):
     assert set(b['services']) == set(health.PROBES)
     assert all(p['status'] == 'ok' and p['build'] == BUILD for p in b['services'].values())
     assert b['cached'] is False and b['buildMismatch'] == [] and b['functionsChecked'] == 2
-    assert b['summary'] == '12 of 12 probes passed' and b['build'] == BUILD
+    assert b['summary'] == '13 of 13 probes passed' and b['build'] == BUILD
     assert 'namespace' not in json.dumps(b) and 'health-' not in json.dumps(b)
     # The probes leave nothing behind in the lists or mail fakes.
     assert all(not v for v in api.lists.values())
@@ -569,3 +595,17 @@ def test_no_trace_header_at_all(api, monkeypatch):
     assert b['traceId'] is None and b['traceUrl'] is None
     res = health.handler(event('health', 'get', headers={'X-Amzn-Trace-Id': TRACE}), None)
     assert json.loads(res['body'])['traceUrl'] == TRACE_URL
+
+
+def test_jwt_probe_checks_the_signature_and_deletes_its_key(api):
+    s, b, _ = check({'fresh': 'true'})
+    assert b['services']['jwt']['status'] == 'ok', b['services']['jwt']
+    assert ('jwt', 'keys/delete') in api.log and api.jwt is None
+
+
+def test_jwt_probe_fails_on_a_bad_signature_and_still_deletes_its_key(api):
+    api.bad_token = True
+    s, b, _ = check({'fresh': 'true'})
+    assert b['services']['jwt']['status'] == 'fail'
+    assert 'does not verify' in b['services']['jwt']['error']
+    assert api.jwt is None

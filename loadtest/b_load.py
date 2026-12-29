@@ -16,13 +16,14 @@ from locust.exception import StopUser
 from locust.runners import WorkerRunner
 
 import person
-from ltlib import ACTIVE, BASE, NS, StateWatcher, checked, query, set_var
+from ltlib import ACTIVE, BASE, JWT_KEYS, NS, StateWatcher, checked, control, jwt_keys, query, set_var
 from person import code, rnd
 
 # webhook runs faster than names on purpose: it has the same time to take every event off the
 # queues that names had to put them on. At equal rates it would finish with events left over,
 # and recon would (rightly) report them as short.
-PACE = {'names': 1.0, 'totp': 1.0, 'passkey': 1.0, 'webhook': 0.7, 'lock': 1.0, 'qr': 1.0}
+PACE = {'names': 1.0, 'totp': 1.0, 'passkey': 1.0, 'webhook': 0.7, 'lock': 1.0, 'qr': 1.0,
+        'jwt': 1.0}
 MAX_ERROR_PERCENT = float(os.environ.get('LOADTEST_MAX_ERROR_PERCENT') or 1)
 
 BASE32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
@@ -137,6 +138,25 @@ class Tester(HttpUser):
             elif '<svg' not in r.text and '<img' not in r.text:
                 r.failure('no image')
 
+    def do_jwt(self):
+        # What a test does (sign a token for a user), then what the application does with it
+        # (fetch the public key, check the token).
+        userid = self.random_user(rnd.choice(watcher.lists))
+        if not userid:
+            return
+        key = rnd.choice(watcher.keys)
+        signed = self.api('/jwt/sign', {'ref': key['ref'], 'life': 900},
+                          lambda b: None if b['alg'] == key['alg'] and b['claims']['sub'] == userid
+                          else 'not the token that was asked for',
+                          method='POST', json={'sub': userid, 'aud': NS, 'roles': ['tester']})
+        if not signed:
+            return
+        checked(self.client, 'jwt jwt/{id}/jwks.json', f"/jwt/{key['id']}/jwks.json", {},
+                lambda b: None if [k['kid'] for k in b['keys']] == [signed['kid']] else 'the wrong public key')
+        self.api('/jwt/verify', {'id': key['id'], 'aud': NS},
+                 lambda b: None if b['valid'] and b['claims']['sub'] == userid else f"not valid: {b['reasons']}",
+                 method='POST', data=signed['token'], headers={'Content-Type': 'text/plain'})
+
 
 # ---- start and stop
 @events.test_start.add_listener
@@ -159,6 +179,12 @@ def _follow(environment):
 def _stopped(environment, **_):
     if not isinstance(environment.runner, WorkerRunner):
         set_var('load', 'complete')     # c_recon.py runs until it sees this
+        try:                            # signing keys never expire, so do not leave them behind
+            for key in jwt_keys():
+                control('/jwt/keys/delete', {'ref': key['ref']})
+            control('/lists/clear', {'key': JWT_KEYS})
+        except RuntimeError as e:       # untidy, but no reason to fail the run
+            print(f'WARNING: the signing keys were not all deleted: {e}', flush=True)
 
 
 @events.quitting.add_listener

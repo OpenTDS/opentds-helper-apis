@@ -9,9 +9,10 @@ from each other except that name. It is, in order:
     lt-gh<GITHUB_RUN_ID>-<RUN_ATTEMPT>      GitHub sets both on every runner
 
 Under it (lists/vars key = the namespace):
-    state   setup -> names -> totp -> passkey -> webhook -> lock -> qr -> finish  (or: failed)
+    state   setup -> names -> totp -> passkey -> webhook -> lock -> qr -> jwt -> finish
+            (or: failed)
     load    running -> complete             written by b_load.py; tells c_recon.py to stop
-and lists key <namespace>_lists holds the ids of the 20 lists.
+and lists key <namespace>_lists holds the ids of the 20 lists; <namespace>_jwt the signing keys.
 """
 import os
 import re
@@ -21,7 +22,7 @@ import urllib.parse
 import gevent
 import requests
 
-ACTIVE = ('names', 'totp', 'passkey', 'webhook', 'lock', 'qr')
+ACTIVE = ('names', 'totp', 'passkey', 'webhook', 'lock', 'qr', 'jwt')
 SEQUENCE = ACTIVE + ('finish',)
 ENDED = ('finish', 'failed')
 
@@ -52,6 +53,8 @@ def namespace():
 BASE = base_url()
 NS = namespace()
 REGISTRY = NS + '_lists'
+JWT_KEYS = NS + '_jwt'
+JWT_ALGS = ('RS256', 'ES256')       # one signing key each: the two that applications use most
 
 
 def query(path, params):
@@ -115,12 +118,17 @@ def list_ids():
     return ids
 
 
+def jwt_keys():
+    return control('/lists/list', {'key': JWT_KEYS})['records']
+
+
 class StateWatcher:
     """Follows the state variable for every user in this process, with one long poll."""
 
     def __init__(self):
         self.state = 'setup'
         self.lists = []
+        self.keys = []
         self.error = None
 
     def run(self):
@@ -137,6 +145,7 @@ class StateWatcher:
                         raise RuntimeError(f'the run {NS} is already over')
                     if not self.lists and value in ACTIVE:
                         self.lists = list_ids()          # before any user sees the state
+                        self.keys = jwt_keys()
                     print(f'state: {now} -> {value}', flush=True)
                     self.state = value
                     deadline = time.monotonic() + STATE_SECONDS + 60

@@ -1,0 +1,1639 @@
+{
+ "tag": {
+  "name": "jwt",
+  "description": "Signed JSON Web Tokens: save a private key or have one made, sign claims with it, and publish the public key (JWKS and OpenID Connect discovery) so the application under test accepts them, with negative tests."
+ },
+ "paths": {
+  "/jwt/keys/save": {
+   "get": {
+    "tags": [
+     "jwt"
+    ],
+    "operationId": "jwtKeysSave",
+    "summary": "Keep a private key",
+    "description": "Keeps a private key so that jwt/sign can use it, until keys/delete: there is no expiry. Takes PEM (PKCS#8, PKCS#1 or SEC1, encrypted or not), a JWK, a JWKS holding one private key, or DER in base64; RSA 2048-4096 bits, EC P-256, P-384 or P-521, or Ed25519. The key is never returned. It is stored encrypted under the ref, and the ref is not stored. For test environments only: never save a production key. 422 when the key is encrypted and password is missing (passwordRequired) or wrong (passwordIncorrect).",
+    "parameters": [
+     {
+      "name": "privatekey64",
+      "in": "query",
+      "required": true,
+      "description": "The private key in base64 (any of the forms the body takes). Prefer POST: addresses end up in logs.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "LS0tLS1CRUdJTi..."
+     },
+     {
+      "name": "kid",
+      "in": "query",
+      "required": false,
+      "description": "Key id, for the token header and the JWKS: 1-200 visible ASCII characters. To stand in for an existing issuer, give the kid its own JWKS uses. Default: the kid of a JWK, else the RFC 7638 thumbprint of the key.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "dev-idp-2026"
+     },
+     {
+      "name": "alg",
+      "in": "query",
+      "required": false,
+      "description": "Default algorithm for the key. Default: the alg of a JWK, else RS256 for RSA, or the one its curve fixes.",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "RS256",
+        "RS384",
+        "RS512",
+        "PS256",
+        "PS384",
+        "PS512",
+        "ES256",
+        "ES384",
+        "ES512",
+        "EdDSA"
+       ]
+      }
+     },
+     {
+      "name": "password",
+      "in": "query",
+      "required": false,
+      "description": "Password of an encrypted key.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "ref",
+          "id",
+          "kid",
+          "alg",
+          "algorithms",
+          "keyType",
+          "curve",
+          "bits",
+          "origin",
+          "createdTime",
+          "issuer",
+          "jwksUrl",
+          "openidConfigurationUrl",
+          "publicKeyJwk",
+          "publicKeyPem",
+          "comment"
+         ],
+         "properties": {
+          "ref": {
+           "type": "string",
+           "description": "The signing reference: SECRET, shown only in this response, and not recoverable. Anyone who has it can sign."
+          },
+          "id": {
+           "type": "string",
+           "description": "The public id: in the issuer and JWKS addresses. It cannot sign."
+          },
+          "kid": {
+           "type": "string",
+           "description": "Key id, as in the token header and the JWKS."
+          },
+          "alg": {
+           "type": "string",
+           "description": "The algorithm it signs with by default."
+          },
+          "algorithms": {
+           "type": "array",
+           "items": {
+            "type": "string"
+           },
+           "description": "Every algorithm it can sign with."
+          },
+          "keyType": {
+           "type": "string",
+           "description": "RSA, EC or OKP."
+          },
+          "curve": {
+           "type": "string",
+           "nullable": true
+          },
+          "bits": {
+           "type": "integer",
+           "description": "RSA key size.",
+           "nullable": true
+          },
+          "origin": {
+           "type": "string",
+           "description": "saved or created.",
+           "enum": [
+            "saved",
+            "created"
+           ]
+          },
+          "createdTime": {
+           "type": "integer"
+          },
+          "issuer": {
+           "type": "string",
+           "description": "The iss claim jwt/sign uses unless the claims have their own. Configure the application with it to use OpenID Connect discovery."
+          },
+          "jwksUrl": {
+           "type": "string"
+          },
+          "openidConfigurationUrl": {
+           "type": "string"
+          },
+          "publicKeyJwk": {
+           "type": "object",
+           "description": "The public key as a JWK, with kid, use and alg.",
+           "required": [
+            "kty",
+            "kid",
+            "use",
+            "alg"
+           ],
+           "properties": {
+            "kty": {
+             "type": "string"
+            },
+            "kid": {
+             "type": "string"
+            },
+            "use": {
+             "type": "string"
+            },
+            "alg": {
+             "type": "string"
+            }
+           },
+           "additionalProperties": true
+          },
+          "publicKeyPem": {
+           "type": "string"
+          },
+          "comment": {
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/Error"
+     },
+     "422": {
+      "$ref": "#/components/responses/Error"
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "jwt"
+    ],
+    "operationId": "jwtKeysSavePost",
+    "summary": "Keep a private key (POST)",
+    "description": "Keeps a private key so that jwt/sign can use it, until keys/delete: there is no expiry. Takes PEM (PKCS#8, PKCS#1 or SEC1, encrypted or not), a JWK, a JWKS holding one private key, or DER in base64; RSA 2048-4096 bits, EC P-256, P-384 or P-521, or Ed25519. The key is never returned. It is stored encrypted under the ref, and the ref is not stored. For test environments only: never save a production key. 422 when the key is encrypted and password is missing (passwordRequired) or wrong (passwordIncorrect).",
+    "parameters": [
+     {
+      "name": "kid",
+      "in": "query",
+      "required": false,
+      "description": "Key id, for the token header and the JWKS: 1-200 visible ASCII characters. To stand in for an existing issuer, give the kid its own JWKS uses. Default: the kid of a JWK, else the RFC 7638 thumbprint of the key.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "dev-idp-2026"
+     },
+     {
+      "name": "alg",
+      "in": "query",
+      "required": false,
+      "description": "Default algorithm for the key. Default: the alg of a JWK, else RS256 for RSA, or the one its curve fixes.",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "RS256",
+        "RS384",
+        "RS512",
+        "PS256",
+        "PS384",
+        "PS512",
+        "ES256",
+        "ES384",
+        "ES512",
+        "EdDSA"
+       ]
+      }
+     },
+     {
+      "name": "password",
+      "in": "query",
+      "required": false,
+      "description": "Password of an encrypted key.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "description": "The private key: PEM text or a JWK.",
+     "content": {
+      "application/x-pem-file": {
+       "schema": {
+        "type": "string"
+       },
+       "example": "(the text of the key file)"
+      },
+      "application/json": {
+       "schema": {
+        "type": "string"
+       },
+       "example": "(the text of the key file)"
+      },
+      "text/plain": {
+       "schema": {
+        "type": "string"
+       },
+       "example": "(the text of the key file)"
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "ref",
+          "id",
+          "kid",
+          "alg",
+          "algorithms",
+          "keyType",
+          "curve",
+          "bits",
+          "origin",
+          "createdTime",
+          "issuer",
+          "jwksUrl",
+          "openidConfigurationUrl",
+          "publicKeyJwk",
+          "publicKeyPem",
+          "comment"
+         ],
+         "properties": {
+          "ref": {
+           "type": "string",
+           "description": "The signing reference: SECRET, shown only in this response, and not recoverable. Anyone who has it can sign."
+          },
+          "id": {
+           "type": "string",
+           "description": "The public id: in the issuer and JWKS addresses. It cannot sign."
+          },
+          "kid": {
+           "type": "string",
+           "description": "Key id, as in the token header and the JWKS."
+          },
+          "alg": {
+           "type": "string",
+           "description": "The algorithm it signs with by default."
+          },
+          "algorithms": {
+           "type": "array",
+           "items": {
+            "type": "string"
+           },
+           "description": "Every algorithm it can sign with."
+          },
+          "keyType": {
+           "type": "string",
+           "description": "RSA, EC or OKP."
+          },
+          "curve": {
+           "type": "string",
+           "nullable": true
+          },
+          "bits": {
+           "type": "integer",
+           "description": "RSA key size.",
+           "nullable": true
+          },
+          "origin": {
+           "type": "string",
+           "description": "saved or created.",
+           "enum": [
+            "saved",
+            "created"
+           ]
+          },
+          "createdTime": {
+           "type": "integer"
+          },
+          "issuer": {
+           "type": "string",
+           "description": "The iss claim jwt/sign uses unless the claims have their own. Configure the application with it to use OpenID Connect discovery."
+          },
+          "jwksUrl": {
+           "type": "string"
+          },
+          "openidConfigurationUrl": {
+           "type": "string"
+          },
+          "publicKeyJwk": {
+           "type": "object",
+           "description": "The public key as a JWK, with kid, use and alg.",
+           "required": [
+            "kty",
+            "kid",
+            "use",
+            "alg"
+           ],
+           "properties": {
+            "kty": {
+             "type": "string"
+            },
+            "kid": {
+             "type": "string"
+            },
+            "use": {
+             "type": "string"
+            },
+            "alg": {
+             "type": "string"
+            }
+           },
+           "additionalProperties": true
+          },
+          "publicKeyPem": {
+           "type": "string"
+          },
+          "comment": {
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/Error"
+     },
+     "422": {
+      "$ref": "#/components/responses/Error"
+     }
+    }
+   }
+  },
+  "/jwt/keys/create": {
+   "get": {
+    "tags": [
+     "jwt"
+    ],
+    "operationId": "jwtKeysCreate",
+    "summary": "Make a key pair and keep it",
+    "description": "Makes a key pair, keeps it as keys/save would, and returns the private key this once (privateKeyPem, PKCS#8), in case another tool needs it.",
+    "parameters": [
+     {
+      "name": "alg",
+      "in": "query",
+      "required": false,
+      "description": "The algorithm to make a key for. Default RS256.",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "RS256",
+        "RS384",
+        "RS512",
+        "PS256",
+        "PS384",
+        "PS512",
+        "ES256",
+        "ES384",
+        "ES512",
+        "EdDSA"
+       ]
+      }
+     },
+     {
+      "name": "bits",
+      "in": "query",
+      "required": false,
+      "description": "RSA key size. 4096 takes a few seconds.",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "2048",
+        "3072",
+        "4096"
+       ],
+       "default": "2048"
+      }
+     },
+     {
+      "name": "kid",
+      "in": "query",
+      "required": false,
+      "description": "Key id, for the token header and the JWKS: 1-200 visible ASCII characters. To stand in for an existing issuer, give the kid its own JWKS uses. Default: the kid of a JWK, else the RFC 7638 thumbprint of the key.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "dev-idp-2026"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "ref",
+          "id",
+          "kid",
+          "alg",
+          "algorithms",
+          "keyType",
+          "curve",
+          "bits",
+          "origin",
+          "createdTime",
+          "issuer",
+          "jwksUrl",
+          "openidConfigurationUrl",
+          "publicKeyJwk",
+          "publicKeyPem",
+          "comment",
+          "privateKeyPem"
+         ],
+         "properties": {
+          "ref": {
+           "type": "string",
+           "description": "The signing reference: SECRET, shown only in this response, and not recoverable. Anyone who has it can sign."
+          },
+          "id": {
+           "type": "string",
+           "description": "The public id: in the issuer and JWKS addresses. It cannot sign."
+          },
+          "kid": {
+           "type": "string",
+           "description": "Key id, as in the token header and the JWKS."
+          },
+          "alg": {
+           "type": "string",
+           "description": "The algorithm it signs with by default."
+          },
+          "algorithms": {
+           "type": "array",
+           "items": {
+            "type": "string"
+           },
+           "description": "Every algorithm it can sign with."
+          },
+          "keyType": {
+           "type": "string",
+           "description": "RSA, EC or OKP."
+          },
+          "curve": {
+           "type": "string",
+           "nullable": true
+          },
+          "bits": {
+           "type": "integer",
+           "description": "RSA key size.",
+           "nullable": true
+          },
+          "origin": {
+           "type": "string",
+           "description": "saved or created.",
+           "enum": [
+            "saved",
+            "created"
+           ]
+          },
+          "createdTime": {
+           "type": "integer"
+          },
+          "issuer": {
+           "type": "string",
+           "description": "The iss claim jwt/sign uses unless the claims have their own. Configure the application with it to use OpenID Connect discovery."
+          },
+          "jwksUrl": {
+           "type": "string"
+          },
+          "openidConfigurationUrl": {
+           "type": "string"
+          },
+          "publicKeyJwk": {
+           "type": "object",
+           "description": "The public key as a JWK, with kid, use and alg.",
+           "required": [
+            "kty",
+            "kid",
+            "use",
+            "alg"
+           ],
+           "properties": {
+            "kty": {
+             "type": "string"
+            },
+            "kid": {
+             "type": "string"
+            },
+            "use": {
+             "type": "string"
+            },
+            "alg": {
+             "type": "string"
+            }
+           },
+           "additionalProperties": true
+          },
+          "publicKeyPem": {
+           "type": "string"
+          },
+          "comment": {
+           "type": "string"
+          },
+          "privateKeyPem": {
+           "type": "string",
+           "description": "The private key, PKCS#8. Shown only now."
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/Error"
+     }
+    }
+   }
+  },
+  "/jwt/keys/get": {
+   "get": {
+    "tags": [
+     "jwt"
+    ],
+    "operationId": "jwtKeysGet",
+    "summary": "Public details of a key",
+    "description": "The public key, its kid and algorithms, and the addresses to give the application. By id or ref. Never the private key or the ref.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "query",
+      "required": false,
+      "description": "The key's public id.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "5d2f0c7a9b1e4d3f6a80"
+     },
+     {
+      "name": "ref",
+      "in": "query",
+      "required": false,
+      "description": "The signing reference that keys/save or keys/create returned.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "j3f1c9a5d7e2b4860c1f3a5d7e9b2c4d6f8a0b1c2"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "id",
+          "kid",
+          "alg",
+          "algorithms",
+          "keyType",
+          "curve",
+          "bits",
+          "origin",
+          "createdTime",
+          "issuer",
+          "jwksUrl",
+          "openidConfigurationUrl",
+          "publicKeyJwk",
+          "publicKeyPem"
+         ],
+         "properties": {
+          "id": {
+           "type": "string",
+           "description": "The public id: in the issuer and JWKS addresses. It cannot sign."
+          },
+          "kid": {
+           "type": "string",
+           "description": "Key id, as in the token header and the JWKS."
+          },
+          "alg": {
+           "type": "string",
+           "description": "The algorithm it signs with by default."
+          },
+          "algorithms": {
+           "type": "array",
+           "items": {
+            "type": "string"
+           },
+           "description": "Every algorithm it can sign with."
+          },
+          "keyType": {
+           "type": "string",
+           "description": "RSA, EC or OKP."
+          },
+          "curve": {
+           "type": "string",
+           "nullable": true
+          },
+          "bits": {
+           "type": "integer",
+           "description": "RSA key size.",
+           "nullable": true
+          },
+          "origin": {
+           "type": "string",
+           "description": "saved or created.",
+           "enum": [
+            "saved",
+            "created"
+           ]
+          },
+          "createdTime": {
+           "type": "integer"
+          },
+          "issuer": {
+           "type": "string",
+           "description": "The iss claim jwt/sign uses unless the claims have their own. Configure the application with it to use OpenID Connect discovery."
+          },
+          "jwksUrl": {
+           "type": "string"
+          },
+          "openidConfigurationUrl": {
+           "type": "string"
+          },
+          "publicKeyJwk": {
+           "type": "object",
+           "description": "The public key as a JWK, with kid, use and alg.",
+           "required": [
+            "kty",
+            "kid",
+            "use",
+            "alg"
+           ],
+           "properties": {
+            "kty": {
+             "type": "string"
+            },
+            "kid": {
+             "type": "string"
+            },
+            "use": {
+             "type": "string"
+            },
+            "alg": {
+             "type": "string"
+            }
+           },
+           "additionalProperties": true
+          },
+          "publicKeyPem": {
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/Error"
+     },
+     "404": {
+      "$ref": "#/components/responses/Error"
+     }
+    }
+   }
+  },
+  "/jwt/keys/delete": {
+   "get": {
+    "tags": [
+     "jwt"
+    ],
+    "operationId": "jwtKeysDelete",
+    "summary": "Delete a key",
+    "description": "The key can sign no more, and its JWKS and discovery document are a 404. An application may go on accepting tokens already signed until its copy of the JWKS expires.",
+    "parameters": [
+     {
+      "name": "ref",
+      "in": "query",
+      "required": true,
+      "description": "The signing reference that keys/save or keys/create returned.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "j3f1c9a5d7e2b4860c1f3a5d7e9b2c4d6f8a0b1c2"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "id",
+          "deleted"
+         ],
+         "properties": {
+          "id": {
+           "type": "string"
+          },
+          "deleted": {
+           "type": "boolean"
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/Error"
+     },
+     "404": {
+      "$ref": "#/components/responses/Error"
+     }
+    }
+   }
+  },
+  "/jwt/keys/upload": {
+   "get": {
+    "tags": [
+     "jwt"
+    ],
+    "operationId": "jwtKeysUpload",
+    "summary": "Browser page to save or create a key",
+    "description": "A page for people (HTML): choose or paste a private key, or have one made.",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "text/html": {
+        "schema": {
+         "type": "string"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/jwt/sign": {
+   "get": {
+    "tags": [
+     "jwt"
+    ],
+    "operationId": "jwtSign",
+    "summary": "Sign claims: make a token",
+    "description": "Signs the claims with a kept key and returns the token. iss, iat, nbf, exp and jti are filled in unless the claims have them; a claim of null is left out (exp cannot be). Tokens last life seconds, and never more than this deployment's maximum from now (maxLifeSeconds at GET /v1/jwt; 86400 unless changed), whatever exp says. corrupt=, a negative life and delay make tokens an application must refuse. format=token returns only the token, as text.",
+    "parameters": [
+     {
+      "name": "ref",
+      "in": "query",
+      "required": true,
+      "description": "The signing reference that keys/save or keys/create returned.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "j3f1c9a5d7e2b4860c1f3a5d7e9b2c4d6f8a0b1c2"
+     },
+     {
+      "name": "claims64",
+      "in": "query",
+      "required": true,
+      "description": "The claims, as a JSON object in base64.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "eyJzdWIiOiJhbm4iLCJhdWQiOiJteS1hcHAifQ"
+     },
+     {
+      "name": "life",
+      "in": "query",
+      "required": false,
+      "description": "Seconds the token lasts, at most the deployment maximum. Negative: it expired that many seconds ago. Default 3600. Not with an exp claim.",
+      "schema": {
+       "type": "integer",
+       "default": 3600
+      },
+      "example": 600
+     },
+     {
+      "name": "delay",
+      "in": "query",
+      "required": false,
+      "description": "Seconds until the token becomes valid (nbf). life counts from then.",
+      "schema": {
+       "type": "integer",
+       "default": 0,
+       "minimum": 0
+      }
+     },
+     {
+      "name": "alg",
+      "in": "query",
+      "required": false,
+      "description": "Sign with this instead of the key's default. An RSA key can use any RS or PS algorithm; other keys have only one.",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "RS256",
+        "RS384",
+        "RS512",
+        "PS256",
+        "PS384",
+        "PS512",
+        "ES256",
+        "ES384",
+        "ES512",
+        "EdDSA"
+       ]
+      }
+     },
+     {
+      "name": "typ",
+      "in": "query",
+      "required": false,
+      "description": "The typ header. at+jwt for an RFC 9068 access token.",
+      "schema": {
+       "type": "string",
+       "default": "JWT"
+      }
+     },
+     {
+      "name": "header64",
+      "in": "query",
+      "required": false,
+      "description": "More header fields, as a JSON object in base64, e.g. {\"x5t\":\"...\"}. Can replace kid (null removes it), not alg.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "corrupt",
+      "in": "query",
+      "required": false,
+      "description": "Negative test: make a token the application must REJECT. signature (a byte changed), key (signed by a key the JWKS does not have), payload (claims changed after signing), kid (names an unknown key), none (alg none, no signature).",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "signature",
+        "key",
+        "payload",
+        "kid",
+        "none"
+       ]
+      }
+     },
+     {
+      "name": "format",
+      "in": "query",
+      "required": false,
+      "description": "json (default) or token: the body is only the token.",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "json",
+        "token"
+       ],
+       "default": "json"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "id",
+          "kid",
+          "alg",
+          "token",
+          "header",
+          "claims",
+          "issuedTime",
+          "expiresTime",
+          "lifeSeconds",
+          "corrupt",
+          "warnings"
+         ],
+         "properties": {
+          "id": {
+           "type": "string"
+          },
+          "kid": {
+           "type": "string",
+           "nullable": true
+          },
+          "alg": {
+           "type": "string"
+          },
+          "token": {
+           "type": "string",
+           "description": "The signed token: send it as Authorization: Bearer <token>, or as an id_token."
+          },
+          "header": {
+           "type": "object",
+           "additionalProperties": true
+          },
+          "claims": {
+           "type": "object",
+           "additionalProperties": true,
+           "description": "The claims in the token."
+          },
+          "issuedTime": {
+           "type": "integer",
+           "description": "When it was signed."
+          },
+          "expiresTime": {
+           "type": "number"
+          },
+          "lifeSeconds": {
+           "type": "number",
+           "description": "Seconds until it expires; negative if it already has."
+          },
+          "corrupt": {
+           "type": "string",
+           "nullable": true
+          },
+          "warnings": {
+           "type": "array",
+           "items": {
+            "type": "string"
+           },
+           "description": "Why an application should refuse the token, or claims an ID token should have."
+          }
+         }
+        }
+       },
+       "text/plain": {
+        "schema": {
+         "type": "string"
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/Error"
+     },
+     "404": {
+      "$ref": "#/components/responses/Error"
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "jwt"
+    ],
+    "operationId": "jwtSignPost",
+    "summary": "Sign claims: make a token (POST)",
+    "description": "Signs the claims with a kept key and returns the token. iss, iat, nbf, exp and jti are filled in unless the claims have them; a claim of null is left out (exp cannot be). Tokens last life seconds, and never more than this deployment's maximum from now (maxLifeSeconds at GET /v1/jwt; 86400 unless changed), whatever exp says. corrupt=, a negative life and delay make tokens an application must refuse. format=token returns only the token, as text.",
+    "parameters": [
+     {
+      "name": "ref",
+      "in": "query",
+      "required": true,
+      "description": "The signing reference that keys/save or keys/create returned.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "j3f1c9a5d7e2b4860c1f3a5d7e9b2c4d6f8a0b1c2"
+     },
+     {
+      "name": "life",
+      "in": "query",
+      "required": false,
+      "description": "Seconds the token lasts, at most the deployment maximum. Negative: it expired that many seconds ago. Default 3600. Not with an exp claim.",
+      "schema": {
+       "type": "integer",
+       "default": 3600
+      },
+      "example": 600
+     },
+     {
+      "name": "delay",
+      "in": "query",
+      "required": false,
+      "description": "Seconds until the token becomes valid (nbf). life counts from then.",
+      "schema": {
+       "type": "integer",
+       "default": 0,
+       "minimum": 0
+      }
+     },
+     {
+      "name": "alg",
+      "in": "query",
+      "required": false,
+      "description": "Sign with this instead of the key's default. An RSA key can use any RS or PS algorithm; other keys have only one.",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "RS256",
+        "RS384",
+        "RS512",
+        "PS256",
+        "PS384",
+        "PS512",
+        "ES256",
+        "ES384",
+        "ES512",
+        "EdDSA"
+       ]
+      }
+     },
+     {
+      "name": "typ",
+      "in": "query",
+      "required": false,
+      "description": "The typ header. at+jwt for an RFC 9068 access token.",
+      "schema": {
+       "type": "string",
+       "default": "JWT"
+      }
+     },
+     {
+      "name": "header64",
+      "in": "query",
+      "required": false,
+      "description": "More header fields, as a JSON object in base64, e.g. {\"x5t\":\"...\"}. Can replace kid (null removes it), not alg.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "corrupt",
+      "in": "query",
+      "required": false,
+      "description": "Negative test: make a token the application must REJECT. signature (a byte changed), key (signed by a key the JWKS does not have), payload (claims changed after signing), kid (names an unknown key), none (alg none, no signature).",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "signature",
+        "key",
+        "payload",
+        "kid",
+        "none"
+       ]
+      }
+     },
+     {
+      "name": "format",
+      "in": "query",
+      "required": false,
+      "description": "json (default) or token: the body is only the token.",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "json",
+        "token"
+       ],
+       "default": "json"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "description": "The claims.",
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "additionalProperties": true
+       },
+       "example": {
+        "sub": "ann",
+        "aud": "my-app",
+        "roles": [
+         "tester"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "id",
+          "kid",
+          "alg",
+          "token",
+          "header",
+          "claims",
+          "issuedTime",
+          "expiresTime",
+          "lifeSeconds",
+          "corrupt",
+          "warnings"
+         ],
+         "properties": {
+          "id": {
+           "type": "string"
+          },
+          "kid": {
+           "type": "string",
+           "nullable": true
+          },
+          "alg": {
+           "type": "string"
+          },
+          "token": {
+           "type": "string",
+           "description": "The signed token: send it as Authorization: Bearer <token>, or as an id_token."
+          },
+          "header": {
+           "type": "object",
+           "additionalProperties": true
+          },
+          "claims": {
+           "type": "object",
+           "additionalProperties": true,
+           "description": "The claims in the token."
+          },
+          "issuedTime": {
+           "type": "integer",
+           "description": "When it was signed."
+          },
+          "expiresTime": {
+           "type": "number"
+          },
+          "lifeSeconds": {
+           "type": "number",
+           "description": "Seconds until it expires; negative if it already has."
+          },
+          "corrupt": {
+           "type": "string",
+           "nullable": true
+          },
+          "warnings": {
+           "type": "array",
+           "items": {
+            "type": "string"
+           },
+           "description": "Why an application should refuse the token, or claims an ID token should have."
+          }
+         }
+        }
+       },
+       "text/plain": {
+        "schema": {
+         "type": "string"
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/Error"
+     },
+     "404": {
+      "$ref": "#/components/responses/Error"
+     }
+    }
+   }
+  },
+  "/jwt/verify": {
+   "get": {
+    "tags": [
+     "jwt"
+    ],
+    "operationId": "jwtVerify",
+    "summary": "Check a token",
+    "description": "Checks a token against a kept key: its signature, exp and nbf, and iss and aud when given. Always a 200: valid says whether it is good and reasons says why not. id (or ref) says which key; without it, the token's own issuer does when it is a key kept here.",
+    "parameters": [
+     {
+      "name": "token",
+      "in": "query",
+      "required": true,
+      "description": "The token. A leading \"Bearer \" is ignored.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJhbm4ifQ.c2ln"
+     },
+     {
+      "name": "id",
+      "in": "query",
+      "required": false,
+      "description": "The key's public id.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "5d2f0c7a9b1e4d3f6a80"
+     },
+     {
+      "name": "ref",
+      "in": "query",
+      "required": false,
+      "description": "The signing reference that keys/save or keys/create returned.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "j3f1c9a5d7e2b4860c1f3a5d7e9b2c4d6f8a0b1c2"
+     },
+     {
+      "name": "iss",
+      "in": "query",
+      "required": false,
+      "description": "Also require this issuer.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "aud",
+      "in": "query",
+      "required": false,
+      "description": "Also require this audience.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "my-app"
+     },
+     {
+      "name": "leeway",
+      "in": "query",
+      "required": false,
+      "description": "Seconds of clock difference to allow.",
+      "schema": {
+       "type": "integer",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 300
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "id",
+          "valid",
+          "signatureValid",
+          "reasons",
+          "header",
+          "claims",
+          "checkedTime"
+         ],
+         "properties": {
+          "id": {
+           "type": "string"
+          },
+          "valid": {
+           "type": "boolean"
+          },
+          "signatureValid": {
+           "type": "boolean"
+          },
+          "reasons": {
+           "type": "array",
+           "items": {
+            "type": "string"
+           },
+           "description": "Why it is not valid; empty when it is."
+          },
+          "header": {
+           "type": "object",
+           "nullable": true,
+           "additionalProperties": true
+          },
+          "claims": {
+           "type": "object",
+           "nullable": true,
+           "additionalProperties": true
+          },
+          "checkedTime": {
+           "type": "integer"
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/Error"
+     },
+     "404": {
+      "$ref": "#/components/responses/Error"
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "jwt"
+    ],
+    "operationId": "jwtVerifyPost",
+    "summary": "Check a token (POST)",
+    "description": "Checks a token against a kept key: its signature, exp and nbf, and iss and aud when given. Always a 200: valid says whether it is good and reasons says why not. id (or ref) says which key; without it, the token's own issuer does when it is a key kept here.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "query",
+      "required": false,
+      "description": "The key's public id.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "5d2f0c7a9b1e4d3f6a80"
+     },
+     {
+      "name": "ref",
+      "in": "query",
+      "required": false,
+      "description": "The signing reference that keys/save or keys/create returned.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "j3f1c9a5d7e2b4860c1f3a5d7e9b2c4d6f8a0b1c2"
+     },
+     {
+      "name": "iss",
+      "in": "query",
+      "required": false,
+      "description": "Also require this issuer.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "aud",
+      "in": "query",
+      "required": false,
+      "description": "Also require this audience.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "my-app"
+     },
+     {
+      "name": "leeway",
+      "in": "query",
+      "required": false,
+      "description": "Seconds of clock difference to allow.",
+      "schema": {
+       "type": "integer",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 300
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "description": "The token.",
+     "content": {
+      "text/plain": {
+       "schema": {
+        "type": "string"
+       },
+       "example": "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJhbm4ifQ.c2ln"
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "id",
+          "valid",
+          "signatureValid",
+          "reasons",
+          "header",
+          "claims",
+          "checkedTime"
+         ],
+         "properties": {
+          "id": {
+           "type": "string"
+          },
+          "valid": {
+           "type": "boolean"
+          },
+          "signatureValid": {
+           "type": "boolean"
+          },
+          "reasons": {
+           "type": "array",
+           "items": {
+            "type": "string"
+           },
+           "description": "Why it is not valid; empty when it is."
+          },
+          "header": {
+           "type": "object",
+           "nullable": true,
+           "additionalProperties": true
+          },
+          "claims": {
+           "type": "object",
+           "nullable": true,
+           "additionalProperties": true
+          },
+          "checkedTime": {
+           "type": "integer"
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/Error"
+     },
+     "404": {
+      "$ref": "#/components/responses/Error"
+     }
+    }
+   }
+  },
+  "/jwt/{id}/jwks.json": {
+   "get": {
+    "tags": [
+     "jwt"
+    ],
+    "operationId": "jwtJwks",
+    "summary": "The public key, for an application to fetch",
+    "description": "A JSON Web Key Set (RFC 7517) with the one key. Point the application here (its JWKS URL). May be cached for 5 minutes.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The key's public id.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "5d2f0c7a9b1e4d3f6a80"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "keys"
+         ],
+         "properties": {
+          "keys": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "description": "The public key as a JWK, with kid, use and alg.",
+            "required": [
+             "kty",
+             "kid",
+             "use",
+             "alg"
+            ],
+            "properties": {
+             "kty": {
+              "type": "string"
+             },
+             "kid": {
+              "type": "string"
+             },
+             "use": {
+              "type": "string"
+             },
+             "alg": {
+              "type": "string"
+             }
+            },
+            "additionalProperties": true
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "404": {
+      "$ref": "#/components/responses/Error"
+     }
+    }
+   }
+  },
+  "/jwt/{id}/.well-known/openid-configuration": {
+   "get": {
+    "tags": [
+     "jwt"
+    ],
+    "operationId": "jwtOpenidConfiguration",
+    "summary": "OpenID Connect discovery document",
+    "description": "What an application reads when it is configured with only an issuer: the issuer in keys/create and keys/save. authorization_endpoint is there because the specification requires it; there is no sign-in page. May be cached for 5 minutes.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The key's public id.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "5d2f0c7a9b1e4d3f6a80"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "issuer",
+          "jwks_uri",
+          "authorization_endpoint",
+          "response_types_supported",
+          "subject_types_supported",
+          "id_token_signing_alg_values_supported"
+         ],
+         "properties": {
+          "issuer": {
+           "type": "string"
+          },
+          "jwks_uri": {
+           "type": "string"
+          },
+          "authorization_endpoint": {
+           "type": "string"
+          },
+          "response_types_supported": {
+           "type": "array",
+           "items": {
+            "type": "string"
+           }
+          },
+          "subject_types_supported": {
+           "type": "array",
+           "items": {
+            "type": "string"
+           }
+          },
+          "id_token_signing_alg_values_supported": {
+           "type": "array",
+           "items": {
+            "type": "string"
+           }
+          },
+          "claims_supported": {
+           "type": "array",
+           "items": {
+            "type": "string"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "404": {
+      "$ref": "#/components/responses/Error"
+     }
+    }
+   }
+  }
+ }
+}

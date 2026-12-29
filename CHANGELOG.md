@@ -9,6 +9,17 @@ to `/v1`.
 
 ### Added
 
+- `jwt`: signs JSON Web Tokens. `jwt/keys/save` keeps a private key (PEM or JWK) and
+  `jwt/keys/create` makes one; `jwt/sign` turns claims into a token; each key has a JWKS
+  and an OpenID Connect discovery document; `corrupt=`, negative `life` and `delay` make
+  tokens an application must refuse; `jwt/verify` says why a token is not good. Keys are
+  kept until deleted, encrypted under a signing reference that is not stored. New stack
+  parameter `JwtMaxLifeSeconds` (default 86400). Covered by `regression/test_jwt.py`
+  and by a `jwt` state in the load test.
+- `scripts/publish.ps1`: publishes a tested commit of a private development repository
+  to its public repository as one commit, after a scan for private names and keys.
+- A third GitHub environment, `test`, for `setup-github-deploy.ps1` and "Deploy to AWS",
+  and the environment variables `VOICE_REGION` and `SMS_REGION`.
 - `loadtest/`: a ten-minute Locust load test of a deployed API. One script creates
   the data and moves the run through its states, one generates the load, and one
   watches `recon` throughout; the run fails if anything ends short or is ever
@@ -18,7 +29,7 @@ to `/v1`.
   production only if both pass on staging, and `deploy.yml` refuses a real production
   deploy that does not come from `release.yml`.
 - `regression/`: a live regression suite that checks a deployed API over HTTPS
-  (610 tests; `lists` covered in depth, the other services to follow). Every
+  (733 tests; `lists` and `jwt` covered in depth, the other services to follow). Every
   response is validated against the OpenAPI document, and every test is
   reconciled through the deployment's own `recon` service: the run fails if
   recon and pytest disagree. See `regression/README.md`.
@@ -35,6 +46,10 @@ to `/v1`.
 
 ### Changed
 
+- `deploy.ps1` always exits with 0 when it succeeds. A check-only run in GitHub Actions
+  was marked as failed when the stack did not exist yet.
+- `setup-github-deploy.ps1` looks up a private repository's ids correctly from Windows
+  PowerShell 5.1. Before, the role trusted only GitHub's older form of the subject claim.
 - `test-deployment.ps1 -NoSmsReceive`: for a deployment without SMS device keys, where
   `sms/receive` answers 403 (disabled) and not 401. `deploy.yml` uses it when the
   environment has no `SMS_DEVICE_KEYS`.

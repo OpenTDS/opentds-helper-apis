@@ -29,6 +29,10 @@
 .EXAMPLE
   .\scripts\setup-github-deploy.ps1 -Environment production -Domain example.com -Region us-west-1
 .EXAMPLE
+  .\scripts\setup-github-deploy.ps1 -Environment test -Domain test.example.com -Region ap-southeast-1 -StackName testhelper-test -VoiceRegion ap-southeast-1 -SmsRegion ap-southeast-1
+  (a third environment, for a private development repository. In the same account as
+  staging, give it its own stack name and region.)
+.EXAMPLE
   .\scripts\setup-github-deploy.ps1 -Environment staging -Domain example.com -Repository me/opentds-helper-apis
 #>
 # SPDX-License-Identifier: MIT
@@ -37,9 +41,11 @@
 param(
     [string]$Domain,
     [string]$Repository,
-    [ValidateSet('staging', 'production')][string]$Environment = 'staging',
+    [ValidateSet('test', 'staging', 'production')][string]$Environment = 'staging',
     [string]$Region = 'ap-southeast-2',
     [string]$StackName = 'testhelper-v1',
+    [string]$VoiceRegion,
+    [string]$SmsRegion,
     [string]$RoleStackName,
     [switch]$SkipGitHub
 )
@@ -79,17 +85,19 @@ if (-not $RoleStackName) { $RoleStackName = "$StackName-github-$Environment" }
 # GitHub names newer repositories by their immutable ids in OIDC tokens
 # (repo:owner@<id>/repo@<id>:...). The role trusts that form as well as the name-only one.
 $subjectPrefix = ''
+$info = $null
 try {
     $info = Invoke-RestMethod "https://api.github.com/repos/$Repository" -Headers @{ 'User-Agent' = 'setup-github-deploy' }
+} catch {
+    # A private repository looks missing without a sign-in: ask gh. (No --jq: Windows
+    # PowerShell 5.1 strips the double quotes that an expression would need.)
+    if (Get-Command gh -ErrorAction SilentlyContinue) {
+        try { $info = (Invoke-Native gh api "repos/$Repository") | ConvertFrom-Json } catch { }
+    }
+}
+if ($info) {
     $subjectPrefix = "repo:$($info.owner.login)@$($info.owner.id)/$($info.name)@$($info.id)"
     $Repository = $info.full_name          # exactly as GitHub spells it
-} catch {
-    if (Get-Command gh -ErrorAction SilentlyContinue) {
-        try {
-            $ids = (Invoke-Native gh api "repos/$Repository" --jq '.owner.login + "@" + (.owner.id|tostring) + "/" + .name + "@" + (.id|tostring)')
-            if ($ids) { $subjectPrefix = "repo:$ids" }
-        } catch { }
-    }
 }
 if (-not $subjectPrefix) { Write-Warning "Could not look up $Repository on GitHub: the role will trust name-only subject claims only." }
 
@@ -125,6 +133,8 @@ Write-Host "Role $roleArn" -ForegroundColor Green
 
 # ------------------------------------------------------------ GitHub
 $vars = [ordered]@{ AWS_ROLE_ARN = $roleArn; AWS_REGION = $Region; DOMAIN = $Domain; STACK_NAME = $StackName }
+if ($VoiceRegion) { $vars.VOICE_REGION = $VoiceRegion }
+if ($SmsRegion) { $vars.SMS_REGION = $SmsRegion }
 $gh = Get-Command gh -ErrorAction SilentlyContinue
 if (-not $SkipGitHub -and $gh) {
     Write-Host "`n== Configuring $Repository with gh" -ForegroundColor Cyan

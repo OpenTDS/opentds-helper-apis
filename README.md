@@ -2,11 +2,10 @@
 
 > **Open source (MIT), not accepting contributions at this time.** Fork freely; see [CONTRIBUTING.md](CONTRIBUTING.md).
 
-**Status (v1.5.2):** deployed from a fresh clone into a brand-new AWS account and
+**Status (v1.6.0):** deployed from a fresh clone into a brand-new AWS account and
 checked end to end with [`scripts/test-deployment.ps1`](scripts/test-deployment.ps1);
-the offline test suite runs on every push. Deploying from GitHub Actions
-(`scripts/setup-github-deploy.ps1`) is new and has not yet been run against a real
-account. See [CHANGELOG.md](CHANGELOG.md).
+the offline test suite runs on every push. Staging and production are deployed from
+GitHub Actions (`scripts/setup-github-deploy.ps1`). See [CHANGELOG.md](CHANGELOG.md).
 
 Public helper endpoints that make the hard parts of end-to-end and load test
 automation easy to script — especially by an LLM. Every action is a plain
@@ -26,6 +25,7 @@ https://api.<domain>/v1/<service>/<action>?param=value
 | `webhook` | Capture webhooks from the system under test and wait for them |
 | `totp` | RFC 6238 codes for MFA-protected test accounts |
 | `passkey` | A software authenticator: register passkeys and sign in with them from scripts (WebAuthn, ES256/EdDSA/RS256), with negative tests (tampered, wrong site, cloned key, no user verification) and keys a browser's virtual authenticator can load. Only for the relying parties in `-PasskeyRpIds` |
+| `jwt` | Signed JSON Web Tokens: save a test environment's private key or have one made, sign claims with it, and publish the JWKS and OpenID Connect discovery document so the application accepts them, with negative tests (tampered, unsigned, expired, unknown key) |
 | `qr` | QR codes as JSON (base64 PNG), SVG or an HTML page |
 | `perf` | Record response times, get percentiles and time series, gate a pipeline |
 | `recon` | Reconcile what a test submitted (`expect`) with what it saw processed (`confirm`), matched by count per key (`suffix=N` for full values against masked ones): outstanding / unexpected records, short / over / reconciled-by-count groups with their candidates, processing lag (`slower=` lists the slow ones, up to 250,000 records per key; beyond that the test script should store them as it confirms), correlation ids and other information kept but not compared (`info=`), and a gate |
@@ -57,6 +57,7 @@ src/                     ONE Lambda code package shared by every function
   webhook.py totp.py lock.py names.py names_data.py qr.py perf.py recon.py
   passkey.py             passkey (the authenticator); passkey_crypto.py: P-256, Ed25519, RSA,
                          PKCS#8, COSE and CBOR in plain Python (no cryptography package)
+  jwt.js jwt_page.js     jwt (Node.js): keys, signing, verifying, JWKS; the page to upload a key
   voice*.py              voice (API, tags -> script -> SSML, audio helpers, S3/Polly store, play page;
                          voice_listen + voice_words: Transcribe jobs, and finding/comparing what was heard)
   discovery.py           /v1 index, openapi.json, openapi-3.0.json, llms.txt, /.well-known/*
@@ -231,6 +232,21 @@ passkey makes a 2048-bit RSA key in plain Python (about a second); `es256` and `
 milliseconds. `tests/test_passkey.py` checks every credential with py_webauthn, an independent
 relying-party library.
 
+## JSON Web Tokens
+
+`jwt/sign` signs a set of claims with a private key kept here, so a test can call an application as
+any user without its login. Either save the key a test environment's team shares with you, or make one
+with `jwt/keys/create` and point the application at its issuer. Each key has a secret `ref`, which
+signs, and a public `id`, which is in its JWKS address. `ref` is shown once and cannot be recovered.
+
+Anyone who has a `ref` can sign tokens the application accepts, so:
+
+* load a real environment's key only into a deployment in that team's own AWS account;
+* never load a production key;
+* tokens last at most `-JwtMaxLifeSeconds` (default 86400), and `jwt/keys/delete` ends a key.
+
+Design and decisions: [`docs/notes/jwt.md`](docs/notes/jwt.md).
+
 ## Voice
 
 `voice/say` turns text into speech with Amazon Polly and stores the audio under a `ref` that
@@ -294,7 +310,7 @@ function carries the same three values, so:
 * `GET /v1/health/check` sends a real request with a known answer to every
   service through the public API (lists, lock, names, qr, totp with the RFC 6238
   vectors, a passkey registered and signed in with for localhost and its
-  signature checked, webhook, perf, a real mail round trip through SES inbound with an
+  signature checked, a JSON Web Token signed and checked from its JWKS, webhook, perf, a real mail round trip through SES inbound with an
   attachment search, a mock SMS, Polly voices, a stored utterance and `voice/find`
   listening to it through Transcribe) and reads
   every function's configured build, flagging any on another build.
@@ -417,7 +433,7 @@ documents are current and that nothing references the pre-v1 deployment.
 ### Live regression suite
 
 `tests/` checks the code offline. `regression/` checks a **deployed** API end to
-end over HTTPS (610 tests so far; `lists` is covered in depth) and reconciles
+end over HTTPS (733 tests so far; `lists` and `jwt` are covered in depth) and reconciles
 every test through the deployment's own `recon` service, so the run fails if
 recon and pytest disagree:
 

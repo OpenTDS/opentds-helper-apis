@@ -3,3 +3,4 @@ pytest>=8
 pytest-xdist>=3.5
 requests>=2.31
 jsonschema>=4.18
+pyjwt[crypto]>=2.8      # checks what jwt/sign produces, independently

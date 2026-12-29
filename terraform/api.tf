@@ -41,6 +41,7 @@ locals {
     webhook = "webhook"
     totp    = "totp"
     passkey = "passkey"
+    jwt     = "jwt"
     qr      = "qr"
     perf    = "perf"
     recon   = "recon"

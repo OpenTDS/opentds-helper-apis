@@ -16,14 +16,16 @@ python -m pytest regression --base-url https://api.example.com/v1 -n 4
 | File | Tests | What |
 |---|---:|---|
 | `test_deployment.py` | 9 | the deployed version matches this checkout; discovery documents; the service index |
-| `test_spec_rules.py` | 448 | the rules every endpoint promises (llms.txt section 1), generated from the OpenAPI document for each covered service: documented responses, missing and malformed parameters, case-insensitive names, POST = GET, OPTIONS, key validation, unknown actions |
+| `test_spec_rules.py` | 520 | the rules every endpoint promises (llms.txt section 1), generated from the OpenAPI document for each covered service: documented responses, missing and malformed parameters, case-insensitive names, POST = GET, OPTIONS, key validation, unknown actions |
 | `test_lists.py` | 153 | `lists` in depth: pop order and exhaustion, cyclepop passes, random, paging, reset and clear, variables and long polls, counters and their limits, the cleanup register, CSV/JSON import rules, the S3 upload, and parallel callers |
+| `test_jwt.py` | 51 | `jwt`: every algorithm checked with PyJWT from the published JWKS, saved keys (PEM, encrypted, JWK), RSA key lengths, life and its cap, each negative test, verify, deletion, and parallel callers |
 
 Every response is also validated against the OpenAPI document as it arrives
 (`rglib/client.py`), so a contract break fails the test that caused it.
 
-Covered so far: `lists`. The other services follow the same pattern: add the
-service to `GENERATED` in `test_spec_rules.py` and write its `test_<service>.py`.
+Covered so far: `lists` and `jwt`. The other services follow the same pattern: add the
+service to `GENERATED` in `test_spec_rules.py` (with real values, as `Jwt` does there, where
+the documented examples cannot be used as they are) and write its `test_<service>.py`.
 
 ## The recon gate
 

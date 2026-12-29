@@ -114,6 +114,7 @@ Comma-separated strings became lists.
 | `EmailSendAllowedTo`, `EmailSendAllowedDomains` | `email_send_allowed_to`, `email_send_allowed_domains` (lists) |
 | `ThrottleRateLimit`, `ThrottleBurstLimit`, `WebhookRetentionDays` | `throttle_rate_limit`, `throttle_burst_limit`, `webhook_retention_days` |
 | `PasskeyRpIds`, `PasskeyRetentionDays` | `passkey_rp_ids` (list), `passkey_retention_days` |
+| `JwtMaxLifeSeconds` | `jwt_max_life_seconds` |
 | `SmsDeviceKeys` | `sms_device_keys` (list, sensitive) + `generate_sms_device_key` |
 | `SmsSendAllowedNumbers`, `SmsRegion`, `SmsSendIntervalSeconds` | `sms_send_allowed_numbers` (list), `sms_region`, `sms_send_interval_seconds` |
 | `VoiceRegion`, `VoiceName`, `VoiceEngine`, `VoiceDailyCharacters`, `VoiceLanguage`, `VoiceDailyListenSeconds` | `voice_region`, `voice_name`, `voice_engine`, `voice_daily_characters`, `voice_language`, `voice_daily_listen_seconds` |

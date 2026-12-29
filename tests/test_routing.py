@@ -93,6 +93,7 @@ def event(rp, proxy, method='GET'):
 SPEC = json.load(open(os.path.join(ROOT, 'src', 'discovery_openapi.json')))
 # Service actions (not the discovery documents, nor GET /v1/<service> itself).
 DOC_PATHS = [p for p in SPEC['paths'] if p.count('/') >= 2 and not p.startswith('/.')]
+NODE_SERVICES = ('/lists/', '/jwt/')      # their handlers are run below, with node
 
 
 def test_every_service_has_resources():
@@ -110,7 +111,7 @@ def test_every_function_handler_exists():
             os.path.exists(os.path.join(ROOT, 'src', mod + '.js')), (lid, mod)
 
 
-@pytest.mark.parametrize('path', [p for p in DOC_PATHS if not p.startswith('/lists/')])
+@pytest.mark.parametrize('path', [p for p in DOC_PATHS if not p.startswith(NODE_SERVICES)])
 def test_python_route_is_recognised(path):
     parts = path.strip('/').split('/')
     rp, fn, proxy = match(parts)
@@ -130,15 +131,17 @@ def test_mail_inbox_actions_route_to_small_function():
 
 
 @pytest.mark.skipif(shutil.which('node') is None, reason='node is not installed')
-def test_lists_routes_are_recognised():
+@pytest.mark.parametrize('service,function', [('lists', 'ListsFunction'), ('jwt', 'JwtFunction')])
+def test_node_routes_are_recognised(service, function):
     node_modules = os.path.join(HERE, 'node', 'node_modules')
     if not os.path.isdir(node_modules):
         pytest.skip('run npm install in tests/node first')
     cases = []
     for path in DOC_PATHS:
-        if path.startswith('/lists/'):
+        if path.startswith(f'/{service}/'):
+            path = path.replace('{id}', 'a' * 20)
             rp, fn, proxy = match(path.strip('/').split('/'))
-            assert fn == 'ListsFunction', path
+            assert fn == function, path
             cases.append(event(rp, proxy))
     script = (
         "const h=require(process.argv[1]).handler;"
@@ -147,7 +150,7 @@ def test_lists_routes_are_recognised():
         "out.push([e.pathParameters&&e.pathParameters.proxy,r.statusCode,String(r.body).slice(0,120)]);}"
         "console.log(JSON.stringify(out));})();")
     env = dict(os.environ, NODE_PATH=node_modules, AWS_ENDPOINT_URL='http://127.0.0.1:9')
-    proc = subprocess.run(['node', '-e', script, os.path.join(ROOT, 'src', 'lists.js')],
+    proc = subprocess.run(['node', '-e', script, os.path.join(ROOT, 'src', service + '.js')],
                           input=json.dumps(cases), capture_output=True, text=True, env=env,
                           timeout=120)
     assert proc.returncode == 0, proc.stderr

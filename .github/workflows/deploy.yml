@@ -9,13 +9,14 @@
 # unless it comes from release.yml, so that it always follows a green staging.
 #
 # One-off setup per environment: scripts/setup-github-deploy.ps1 -Environment
-# staging|production (see docs/deployment.md). It sets these ENVIRONMENT
+# test|staging|production (see docs/deployment.md). It sets these ENVIRONMENT
 # variables (Settings -> Environments -> <name>):
 #   AWS_ROLE_ARN   required  the role in that environment's account
 #   DOMAIN         required  e.g. example.com (public Route 53 zone in that account)
 #   AWS_REGION     optional  default ap-southeast-2
 #   STACK_NAME     optional  default testhelper-v1
-#   EMAIL_SEND_ALLOWED_DOMAINS / EMAIL_SEND_ALLOWED_TO / SMS_SEND_ALLOWED_NUMBERS
+#   EMAIL_SEND_ALLOWED_DOMAINS / EMAIL_SEND_ALLOWED_TO / SMS_SEND_ALLOWED_NUMBERS /
+#   VOICE_REGION / SMS_REGION
 #                  optional  passed to deploy.ps1 only when set; otherwise the
 #                            deployed stack keeps its current values
 # and, one or the other:
@@ -29,7 +30,7 @@ on:
       environment:
         description: Environment to deploy
         type: choice
-        options: [staging, production]
+        options: [test, staging, production]
         default: staging
       check_only:
         description: Check only (dry run - report what a deploy would do, change nothing)
@@ -131,6 +132,8 @@ jobs:
           EMAIL_SEND_ALLOWED_DOMAINS: ${{ vars.EMAIL_SEND_ALLOWED_DOMAINS }}
           EMAIL_SEND_ALLOWED_TO: ${{ vars.EMAIL_SEND_ALLOWED_TO }}
           SMS_SEND_ALLOWED_NUMBERS: ${{ vars.SMS_SEND_ALLOWED_NUMBERS }}
+          VOICE_REGION: ${{ vars.VOICE_REGION }}
+          SMS_REGION: ${{ vars.SMS_REGION }}
           SMS_DEVICE_KEYS: ${{ secrets.SMS_DEVICE_KEYS }}
           CHECK_ONLY: ${{ inputs.check_only }}
         run: |
@@ -144,6 +147,8 @@ jobs:
           if ($env:EMAIL_SEND_ALLOWED_DOMAINS) { $a.EmailSendAllowedDomains = $env:EMAIL_SEND_ALLOWED_DOMAINS }
           if ($env:EMAIL_SEND_ALLOWED_TO)      { $a.EmailSendAllowedTo = $env:EMAIL_SEND_ALLOWED_TO }
           if ($env:SMS_SEND_ALLOWED_NUMBERS)   { $a.SmsSendAllowedNumbers = $env:SMS_SEND_ALLOWED_NUMBERS }
+          if ($env:VOICE_REGION)               { $a.VoiceRegion = $env:VOICE_REGION }
+          if ($env:SMS_REGION)                 { $a.SmsRegion = $env:SMS_REGION }
           if ($env:CHECK_ONLY -eq 'true')      { $a.CheckOnly = $true }
           ./deploy.ps1 @a
 

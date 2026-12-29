@@ -22,7 +22,7 @@ on:
         description: Users in the main load, about one iteration a second each (blank = LOADTEST_USERS, or 20)
         required: false
       state_seconds:
-        description: Seconds in each of the six states
+        description: Seconds in each of the seven states
         required: false
         default: '90'
   workflow_call:

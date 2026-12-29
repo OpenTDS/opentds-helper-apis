@@ -106,6 +106,24 @@ after its last use; at most 100 per key.
 | `passkey/delete` | `key`*, `credentialid`* |
 | `passkey/clear` | `key`* |
 
+## jwt — signed JSON Web Tokens
+
+New in 1.6.0. Signs claims with a private key you save or have made, and publishes the public key so
+an application accepts the token. `ref` (secret, shown once) signs; `id` (public) is in the issuer and
+JWKS addresses. Keys are kept until deleted; tokens last at most `JwtMaxLifeSeconds`.
+
+| v1 | Params |
+|---|---|
+| `jwt/keys/save` (+POST; body = PEM or JWK) | `privatekey64`* (GET), `kid`, `alg`, `password` |
+| `jwt/keys/create` | `alg` (`RS256` default, `RS384`, `RS512`, `PS256`, `PS384`, `PS512`, `ES256`, `ES384`, `ES512`, `EdDSA`), `bits` (`2048` \| `3072` \| `4096`), `kid` |
+| `jwt/keys/get` | `id` or `ref` |
+| `jwt/keys/delete` | `ref`* |
+| `jwt/keys/upload` | — (a page for people) |
+| `jwt/sign` (+POST; body = the claims JSON) | `ref`*, `claims64`* (GET), `life` (default 3600), `delay`, `alg`, `typ`, `header64`, `corrupt` (`signature` \| `key` \| `payload` \| `kid` \| `none`), `format` (`json` \| `token`) |
+| `jwt/verify` (+POST; body = the token) | `token`* (GET), `id` or `ref`, `iss`, `aud`, `leeway` |
+| `jwt/{id}/jwks.json` | — (fetched by the application) |
+| `jwt/{id}/.well-known/openid-configuration` | — (fetched by the application) |
+
 ## qr — QR codes
 
 | v1 | Params | Old |

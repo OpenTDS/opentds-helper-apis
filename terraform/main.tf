@@ -40,6 +40,7 @@ locals {
     webhook      = "${var.name_prefix}-webhook"
     totp         = "${var.name_prefix}-totp"
     passkey      = "${var.name_prefix}-passkey"
+    jwt          = "${var.name_prefix}-jwt"
     lock         = "${var.name_prefix}-lock"
     perf         = "${var.name_prefix}-perf"
     recon        = "${var.name_prefix}-recon"

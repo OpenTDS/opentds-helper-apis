@@ -105,6 +105,15 @@ locals {
         PASSKEY_RETENTION_DAYS = tostring(var.passkey_retention_days)
       }
     }
+    # Node: its runtime has RSA, ECDSA and EdDSA built in. 1024 MB for making RSA keys.
+    jwt = {
+      runtime = var.nodejs_runtime, handler = "jwt.handler", role = "jwt", memory = 1024, timeout = 29
+      env = {
+        BASE_URL             = local.base_url
+        JWT_TABLE            = aws_dynamodb_table.this["jwt"].name
+        JWT_MAX_LIFE_SECONDS = tostring(var.jwt_max_life_seconds)
+      }
+    }
     lock = {
       runtime = var.python_runtime, handler = "lock.handler", role = "lock", memory = 128, timeout = 29
       env = {
@@ -241,6 +250,7 @@ locals {
     webhook    = "v1"
     totp       = "v1"
     passkey    = "v1"
+    jwt        = "v1"
     qr         = "v1"
     perf       = "v1"
     recon      = "v1"

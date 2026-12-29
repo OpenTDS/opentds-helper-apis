@@ -128,6 +128,14 @@ locals {
       },
     ]
 
+    jwt = [
+      {
+        Effect   = "Allow"
+        Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem"]
+        Resource = [local.t.jwt]
+      },
+    ]
+
     lock = [
       {
         Effect   = "Allow"

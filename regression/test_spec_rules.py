@@ -6,7 +6,7 @@ One test per operation, parameter or value, for the services in GENERATED.
 Each rule is a documented promise, not a guess:
 
   example     the documented example request answers a documented status, with
-              no-store, open CORS and an X-Build header, and echoes its key (1.3, 1.8)
+              no-store (or its documented caching), open CORS and an X-Build header, and echoes its key (1.3, 1.8)
   missing     leaving out a required parameter is a 400 that names it (1.10)
   casefold    parameter names are matched case-insensitively (1.4)
   letters     letters where a whole number is expected are a 400 (1.4)
@@ -18,11 +18,16 @@ Each rule is a documented promise, not a guess:
   goodkey     with a letter, digit or +) is a 400; one inside the rules is not (1.6)
   unknown     an unknown action is a 404 that lists the valid actions (1.1)
 """
+import base64
+import json
+
 import pytest
+from cryptography.hazmat.primitives import serialization as ser
+from cryptography.hazmat.primitives.asymmetric import ec
 
 from conftest import get_spec
 
-GENERATED = ['lists']          # services whose rules are generated; more are added as they are covered
+GENERATED = ['lists', 'jwt']          # services whose rules are generated; more are added as they are covered
 
 SPEC = get_spec()
 OPS = SPEC.operations(GENERATED)
@@ -43,18 +48,94 @@ def sample(p, key):
     return 'x'
 
 
+# ---- jwt: its documented examples are not real keys or tokens, so each request gets its own
+class Jwt:
+    """Real values for the jwt parameters. A new signing key for every request, because
+    keys/delete uses one up; all of them are deleted when the test ends."""
+    CLAIMS = {'sub': 'ann', 'aud': 'my-app'}         # aud as in the example for jwt/verify
+
+    def __init__(self, api):
+        self.api, self.refs, self.token = api, [], None
+
+    def key(self):
+        k = self.api.ok('jwt/keys/create', {'alg': 'ES256'})
+        self.refs.append(k['ref'])
+        return k
+
+    def values(self, op):
+        names = {p['name'] for p in op.params}
+        out = {}
+        if names & {'ref', 'id'} or op.action == 'jwt/verify':
+            k = self.key()
+            out.update(ref=k['ref'], id=k['id'])
+            if op.action == 'jwt/verify':
+                self.token = out['token'] = self.api.ok('jwt/sign', {
+                    'ref': k['ref'], 'claims64': b64(json.dumps(self.CLAIMS).encode())})['token']
+        if 'privatekey64' in names:
+            out['privatekey64'] = b64(self.pem())
+        if 'claims64' in names:
+            out['claims64'] = b64(json.dumps(self.CLAIMS).encode())
+        return {n: v for n, v in out.items() if n in names}
+
+    @staticmethod
+    def pem():
+        return ec.generate_private_key(ec.SECP256R1()).private_bytes(
+            ser.Encoding.PEM, ser.PrivateFormat.PKCS8, ser.NoEncryption())
+
+    def body(self, op):
+        if op.action == 'jwt/keys/save':
+            return self.pem(), {'Content-Type': 'application/x-pem-file'}
+        if op.action == 'jwt/sign':
+            return json.dumps(self.CLAIMS).encode(), {'Content-Type': 'application/json'}
+        return self.token.encode(), {'Content-Type': 'text/plain'}
+
+    def keep(self, r):
+        """Remember a key that the request under test made."""
+        if r.status == 200 and r.headers.get('Content-Type', '').startswith('application/json'):
+            if 'ref' in r.json:
+                self.refs.append(r.json['ref'])
+
+
+def b64(data):
+    return base64.urlsafe_b64encode(data).decode().rstrip('=')
+
+
+JWT = None
+
+
+@pytest.fixture(autouse=True)
+def _jwt(api):
+    global JWT
+    JWT = Jwt(api)
+    yield
+    for ref in set(JWT.refs):
+        api.call('GET', 'jwt/keys/delete', {'ref': ref}, contract=False)
+
+
+def action(op):
+    """The path to request: with a real id where the document has {id}."""
+    return op.action.replace('{id}', JWT.key()['id']) if '{id}' in op.action else op.action
+
+
 def params_for(op, key, only_required=False):
-    return {p['name']: sample(p, key) for p in op.params if p.get('required') or not only_required
+    real = JWT.values(op) if op.service == 'jwt' else {}
+    return {p['name']: real[p['name']] if p['name'] in real else sample(p, key)
+            for p in op.params if p.get('required') or not only_required
             if p.get('required') or 'example' in p}
 
 
 def send(api, op, params, method=None, path=None, query=None, contract=True):
     method = method or op.method.upper()
     data = headers = None
-    if op.has_body:
+    if op.has_body and op.service == 'jwt':
+        data, headers = JWT.body(op)
+    elif op.has_body:
         data, headers = b'a,b\n1,2\n', {'Content-Type': 'text/csv'}
-    return api.call(method, path or op.action, params, query=query, data=data, headers=headers,
-                    contract=contract)
+    r = api.call(method, path or action(op), params, query=query, data=data, headers=headers,
+                 contract=contract)
+    if op.service == 'jwt':
+        JWT.keep(r)
+    return r
 
 
 def has_key(op):
@@ -72,7 +153,8 @@ def test_example(api, newkey, op):
     r = send(api, op, params_for(op, k))
     assert r.status < 500, r.describe()
     assert r.headers.get('X-Build'), 'no X-Build header'
-    assert 'no-store' in (r.headers.get('Cache-Control') or ''), r.headers.get('Cache-Control')
+    cache = 'max-age=300' if '{id}' in op.action else 'no-store'     # a jwt key's public addresses
+    assert cache in (r.headers.get('Cache-Control') or ''), r.headers.get('Cache-Control')
     assert r.headers.get('Access-Control-Allow-Origin') == '*'
     if has_key(op) and r.status == 200 and r.headers.get('Content-Type', '').startswith('application/json'):
         assert r.json.get('key') == k, f'the response does not echo its key: {r.describe()}'
@@ -140,7 +222,7 @@ def test_post(api, newkey, op):
 
 @pytest.mark.parametrize('op', [o for o in OPS if o.method == 'get'], ids=oid)
 def test_options(api, op):
-    r = api.call('OPTIONS', op.action)
+    r = api.call('OPTIONS', action(op))
     assert r.status == 204, r.describe()
     assert r.headers.get('Access-Control-Allow-Origin') == '*'
     allowed = (r.headers.get('Access-Control-Allow-Methods') or '').upper()
@@ -151,7 +233,7 @@ def test_options(api, op):
 def test_path(api, newkey, op):
     lower = send(api, op, params_for(op, newkey()))
     assert lower.status != 400, 'the baseline request itself is rejected: ' + lower.describe(300)
-    svc, act = op.action.split('/', 1)
+    svc, act = action(op).split('/', 1)
     upper = send(api, op, params_for(op, newkey()), path=svc + '/' + act.upper())
     assert upper.status == lower.status, f'{lower.describe(300)}\n---\n{upper.describe(300)}'
 

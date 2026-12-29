@@ -32,6 +32,9 @@ domain     = "example.com"
 # passkey_rp_ids         = ["testthis.now"]   # each covers its subdomains; localhost always allowed
 # passkey_retention_days = 30
 
+# ---- JSON Web Tokens
+# jwt_max_life_seconds = 86400     # the longest a token from jwt/sign may last
+
 # ---- SMS
 # sms_device_keys           = []      # empty: use the generated key (terraform output -raw sms_device_key)
 # generate_sms_device_key   = true

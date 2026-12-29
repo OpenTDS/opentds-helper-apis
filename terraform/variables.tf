@@ -192,6 +192,18 @@ variable "passkey_retention_days" {
   }
 }
 
+# ------------------------------------------------------------------ JSON Web Tokens
+variable "jwt_max_life_seconds" {
+  description = "The longest, in seconds from now, that a token made by jwt/sign may last. It limits what a leaked token is worth."
+  type        = number
+  default     = 86400
+
+  validation {
+    condition     = var.jwt_max_life_seconds >= 60
+    error_message = "jwt_max_life_seconds must be at least 60."
+  }
+}
+
 # ------------------------------------------------------------------ text messages (SMS)
 variable "sms_device_keys" {
   description = <<-EOT

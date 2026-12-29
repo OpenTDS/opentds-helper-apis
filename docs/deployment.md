@@ -230,8 +230,7 @@ second copy in the same account, change `-StackName` **and** `-BucketPrefix`.
 
 ## 3b. Deploy from GitHub Actions: staging, then production
 
-> **Not yet run against a real account.** Deploying from your machine (3a) is the
-> proven route. Set up staging first and run it with "Check only" before anything else.
+> Set up staging first and run it with "Check only" before anything else.
 
 GitHub Actions can run the whole release, with production reachable only through a
 green staging:
@@ -281,6 +280,24 @@ For each environment the script:
    `AWS_REGION`, `DOMAIN` and `STACK_NAME`. Without `gh` it prints them for you to
    add under **Settings → Environments → <name>**.
 
+A third environment, `test`, is available for trying changes before they reach staging,
+for example from a private copy of the repository. "Release" does not use it; run "Deploy
+to AWS" with `test`. In the same account as staging, give it its own domain, stack name and
+region. `-VoiceRegion` and `-SmsRegion` keep voice and SMS in that region too (both
+otherwise default to `ap-southeast-2`):
+
+```powershell
+.\scripts\setup-github-deploy.ps1 -Environment test -Domain test.example.com -Region ap-southeast-1 `
+    -StackName testhelper-test -VoiceRegion ap-southeast-1 -SmsRegion ap-southeast-1
+```
+
+In a private repository, GitHub environments need GitHub Pro or higher.
+
+`scripts/publish.ps1` moves a tested commit from such a private repository to the public
+one, as a single commit without the private history. It checks that the commit passed its
+tests, and scans it for private names and keys; it never pushes. Start with
+`.\scripts\publish.ps1 -CheckOnly`, and see `Get-Help .\scripts\publish.ps1 -Full`.
+
 Then, for each environment, decide about SMS capture handsets. The deploy stops
 until you do, because an empty key list switches `sms/receive` off:
 
@@ -296,8 +313,8 @@ gh variable set SMS_RECEIVE --body off --env staging    # or: no capture handset
 - **Deployment branches**: `main` only.
 
 Optional environment variables, passed to `deploy.ps1` only when set:
-`EMAIL_SEND_ALLOWED_DOMAINS`, `EMAIL_SEND_ALLOWED_TO`, `SMS_SEND_ALLOWED_NUMBERS`.
-Everything else (allow-lists, throttles, passkey sites, voice settings) is read back
+`EMAIL_SEND_ALLOWED_DOMAINS`, `EMAIL_SEND_ALLOWED_TO`, `SMS_SEND_ALLOWED_NUMBERS`,
+`VOICE_REGION`, `SMS_REGION`. Everything else (allow-lists, throttles, passkey sites, voice settings) is read back
 from each stack, as with a deploy from your machine.
 
 The nightly regression run tests the URL in the **repository** variable

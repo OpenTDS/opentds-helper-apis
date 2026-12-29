@@ -27,7 +27,7 @@
   for a first deploy; afterwards the deployed value is kept unless you pass it).
 
   Settings you leave out keep the deployed stack's current value (allow-lists,
-  SMS handsets and region, passkey relying parties, voice region/voice/engine/
+  SMS handsets and region, passkey relying parties, token life, voice region/voice/engine/
   language/budgets, throttles,
   retention, DMARC). Pass one explicitly to
   change it - pass '' to clear a list. On a first deploy they take the defaults.
@@ -91,6 +91,7 @@ param(
     [string]$SmsDeviceKeys,
     [string]$PasskeyRpIds,
     [int]$PasskeyRetentionDays,
+    [ValidateRange(60, 31536000)][int]$JwtMaxLifeSeconds,
     [string]$VoiceRegion,
     [string]$VoiceName,
     [ValidateSet('standard', 'neural', 'generative')][string]$VoiceEngine,
@@ -388,7 +389,8 @@ if ($CheckOnly) {
         Write-Warning "SES in $Region is in the SANDBOX - request production access after deploying (docs/deployment.md)."
     }
     Write-Host "`nNothing was created or changed. Run again without -CheckOnly to deploy."
-    return
+    exit 0      # not 'return': GitHub Actions would read the exit code of the last aws lookup,
+                # and "no such stack" (a first deploy) is a non-zero one
 }
 
 # ---------------------------------------------------------------- settings
@@ -403,6 +405,7 @@ $smsRegion     = Resolve-Setting 'SmsRegion' 'ap-southeast-2'
 $smsInterval   = Resolve-Setting 'SmsSendIntervalSeconds' '10'
 $passkeyRpIds  = Resolve-Setting 'PasskeyRpIds' ''
 $passkeyDays   = Resolve-Setting 'PasskeyRetentionDays' '30'
+$jwtMaxLife    = Resolve-Setting 'JwtMaxLifeSeconds' '86400'
 $voiceRegion   = Resolve-Setting 'VoiceRegion' 'ap-southeast-2'
 $tracing       = Resolve-Setting 'Tracing' 'true'
 $voiceName     = Resolve-Setting 'VoiceName' 'Olivia'
@@ -492,6 +495,7 @@ $params = [ordered]@{
     SmsDeviceKeys               = $deviceKeysJoined
     PasskeyRpIds                = $passkeyRpIds
     PasskeyRetentionDays        = $passkeyDays
+    JwtMaxLifeSeconds           = $jwtMaxLife
     VoiceRegion                 = $voiceRegion
     VoiceName                   = $voiceName
     VoiceEngine                 = $voiceEngine
@@ -548,3 +552,4 @@ Write-Host "`nTry it:  https://$ApiHostLabel.$Domain/v1/lists/codes" -Foreground
 Write-Host "Check every service:  .\scripts\test-deployment.ps1 -Domain $Domain" -ForegroundColor Green
 Write-Host "Guide:   https://$ApiHostLabel.$Domain/v1/llms.txt" -ForegroundColor Green
 Write-Host "Health:  https://$ApiHostLabel.$Domain/v1/health/check?fresh=true" -ForegroundColor Green
+exit 0

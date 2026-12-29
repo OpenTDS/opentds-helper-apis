@@ -270,6 +270,21 @@ footer { border-top: 1px solid var(--line); padding: 26px 0 40px; color: var(--m
         </ul>
       </div>
       <div class="card">
+        <h3><code>jwt</code></h3>
+        <p class="muted">Signed JSON Web Tokens: save a private key or have one made, sign claims with it, and publish the public key (JWKS and OpenID Connect discovery) so the application under test accepts them, with negative tests.</p>
+        <ul>
+          <li><code>keys/save</code><span>Keep a private key</span></li>
+          <li><code>keys/create</code><span>Make a key pair and keep it</span></li>
+          <li><code>keys/get</code><span>Public details of a key</span></li>
+          <li><code>keys/delete</code><span>Delete a key</span></li>
+          <li><code>keys/upload</code><span>Browser page to save or create a key</span></li>
+          <li><code>sign</code><span>Sign claims: make a token</span></li>
+          <li><code>verify</code><span>Check a token</span></li>
+          <li><code>{id}/jwks.json</code><span>The public key, for an application to fetch</span></li>
+          <li><code>{id}/.well-known/openid-configuration</code><span>OpenID Connect discovery document</span></li>
+        </ul>
+      </div>
+      <div class="card">
         <h3><code>webhook</code></h3>
         <p class="muted">Capture inbound webhooks from a system under test and read them back: all at once (list, newest first) or one at a time in arrival order (pop).</p>
         <ul>
@@ -379,6 +394,7 @@ footer { border-top: 1px solid var(--line); padding: 26px 0 40px; color: var(--m
         place to put these endpoints to work.</p>
       <p>Script a journey against one of them using <code>mail/pop</code> to catch its emails,
         <code>totp</code> to answer its MFA prompts, <code>passkey</code> to sign in with passkeys,
+        <code>jwt</code> to sign the tokens an API expects,
         <code>webhook</code> to capture its callbacks and
         <code>lists</code> to share test accounts between virtual users. Or give your AI coding assistant the
         guide at <a href="{BASE_URL}/llms.txt">{BASE_URL}/llms.txt</a> and ask it to write the test for you.</p>
@@ -724,6 +740,20 @@ footer { border-top: 1px solid var(--line); padding: 26px 0 40px; color: var(--m
           ['The passkeys this key holds', 'Public details only.', 'passkey/list', function () { return { key: S.key }; }],
           ['Clear', '', 'passkey/clear', function () { return { key: S.key }; }]
         ] },
+      { id: 'jwt', title: 'jwt', blurb: 'Signed JSON Web Tokens with the claims you choose, for calling an API as any user. Save a test environment’s private key, or have one made and point the application at its issuer. Keys are kept until you delete them: delete the ones you make here.',
+        ex: [
+          ['Save a key you have', 'A page to choose or paste a private key. Test environments only.', 'jwt/keys/upload', function () { return null; }],
+          ['Make a key pair', 'RSA, 2048 bits; bits=3072 or 4096 for longer. ref signs, and is shown only here. issuer and jwksUrl are for the application.', 'jwt/keys/create', function () { return { alg: 'RS256', bits: 2048 }; }]
+        ],
+        ref: { id: 'jwtref', label: 'Signing reference', hint: 'ref from keys/create or keys/save',
+          fill: async function () { return (await getJson(url('jwt/keys/create', { alg: 'RS256', bits: 2048 }))).body.ref; },
+          ex: [
+            ['Sign some claims', 'Send token as Authorization: Bearer. The claims are base64 here; POST them as JSON from a script.', 'jwt/sign', function (ref) { return { ref: ref, life: 600, claims64: btoa(JSON.stringify({ sub: S.code6, aud: 'my-app' })) }; }],
+            ['Just the token', 'format=token: the whole body is the token.', 'jwt/sign', function (ref) { return { ref: ref, format: 'token', claims64: btoa(JSON.stringify({ sub: S.code6, aud: 'my-app' })) }; }],
+            ['One the application must refuse', 'corrupt=signature changes a byte of the signature.', 'jwt/sign', function (ref) { return { ref: ref, corrupt: 'signature', claims64: btoa(JSON.stringify({ sub: S.code6, aud: 'my-app' })) }; }],
+            ['The public side', 'What to give the application.', 'jwt/keys/get', function (ref) { return { ref: ref }; }],
+            ['Delete the key', '', 'jwt/keys/delete', function (ref) { return { ref: ref }; }]
+          ] } },
       { id: 'webhook', title: 'webhook', blurb: 'Give a system under test this receive URL, then read back what it sent. Open the waiting list call first, then the receive call within 20 s.',
         ex: [
           ['Wait for a webhook', 'Holds up to 20 s for one received after this page loaded.', 'webhook/list', function () { return { key: S.key, since: S.pageTime, wait: 20 }; }],

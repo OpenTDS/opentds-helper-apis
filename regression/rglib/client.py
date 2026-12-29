@@ -12,6 +12,7 @@ that needed many retries is telling you about capacity, not about correctness.
 An application 429 (sms/send, voice budgets) is never retried.
 """
 import json
+import re
 import threading
 import time
 import urllib.parse
@@ -131,7 +132,8 @@ class Api:
                 p = p[len(prefix):]
         else:
             p = path
-        return '/' + p.strip('/').lower()
+        # jwt/<id>/jwks.json: the one place an id is in the path
+        return re.sub(r'^/jwt/[0-9a-f]{20}/', '/jwt/{id}/', '/' + p.strip('/').lower())
 
     def check_contract(self, resp, path):
         problem = self.spec.check(self.spec_path(path), resp.method, resp.status, resp.headers, resp.content)

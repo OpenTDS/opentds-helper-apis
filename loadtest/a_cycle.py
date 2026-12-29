@@ -3,8 +3,9 @@
 """Script A - create the base data, then drive the test through its states. One user.
 
     setup    20 new lists, <namespace>_<rand10 from lists/codes>, each created by pushing its
-             first person; their ids go in <namespace>_lists
-    then     names, totp, passkey, webhook, lock, qr: 90 s each, then finish
+             first person; their ids go in <namespace>_lists. Two jwt signing keys, made for
+             this run and deleted at its end by b_load.py, go in <namespace>_jwt
+    then     names, totp, passkey, webhook, lock, qr, jwt: 90 s each, then finish
 
 Any failure sets the state to 'failed', which stops the other scripts.
 """
@@ -15,7 +16,7 @@ from locust import HttpUser, events, task
 from locust.exception import StopUser
 
 import person
-from ltlib import BASE, LISTS, NS, REGISTRY, SEQUENCE, STATE_SECONDS, checked, control, set_var
+from ltlib import BASE, JWT_ALGS, JWT_KEYS, LISTS, NS, REGISTRY, SEQUENCE, STATE_SECONDS, checked, control, set_var
 
 
 class Cycle(HttpUser):
@@ -43,6 +44,7 @@ class Cycle(HttpUser):
             set_var('state', 'setup')
             set_var('load', 'running')
             self.create_lists()
+            self.create_keys()
             due = time.monotonic()
             for state in SEQUENCE:
                 gevent.sleep(max(0, due - time.monotonic()))
@@ -71,6 +73,11 @@ class Cycle(HttpUser):
         self.must('/lists/list', {'key': REGISTRY},
                   lambda b: None if b['count'] == LISTS else f"{b['count']} lists registered, not {LISTS}")
         print(f'{LISTS} lists created under {NS}', flush=True)
+
+    def create_keys(self):
+        for alg in JWT_ALGS:
+            key = self.must('/jwt/keys/create', {'alg': alg})
+            self.must('/lists/push', {'key': JWT_KEYS, 'ref': key['ref'], 'id': key['id'], 'alg': alg})
 
 
 @events.quitting.add_listener

@@ -15,7 +15,7 @@ staging. The repository variable `LOADTEST_USERS` sets the number of users there
 
 | Script | Users | What it does |
 |---|---:|---|
-| `a_cycle.py` | 1 | creates 20 lists, then moves the state on every 90 s |
+| `a_cycle.py` | 1 | creates 20 lists and two signing keys, then moves the state on every 90 s |
 | `b_load.py` | `--users` | the main load: does the work of the current state |
 | `c_recon.py` | 1 | lists the short and over records of all 20 lists, without pause, until `b_load.py` is complete; then checks the final counts |
 
@@ -36,6 +36,7 @@ the time; `LOADTEST_NAMESPACE` overrides both. A namespace can be used once.
 | `<ns>_<rand10>` | one list; the same id names its webhook queue, recon set and lock |
 | `<ns>_totp` | TOTP secrets, by user id |
 | `<ns>_device_<random>` | one passkey |
+| `<ns>_jwt` | the run's two `jwt` signing keys (RS256 and ES256), until the end of the run |
 
 ## States
 
@@ -47,6 +48,7 @@ the time; `LOADTEST_NAMESPACE` overrides both. A namespace can be used once.
 | `webhook` | `webhook/pop` from a random queue -> `recon/confirm` on the user id |
 | `lock` | `lock/acquire` (wait 20 s) -> the full list -> `lock/release` |
 | `qr` | a QR code with random text, format and error correction |
+| `jwt` | a random user from a random list -> `jwt/sign` for that user with one of the two keys -> the key's `jwks.json` -> `jwt/verify`, which must find the token valid |
 | `finish` | everything stops |
 
 Each user starts one iteration a second (`PACE` in `b_load.py`), so 20 users are about 80
@@ -71,6 +73,7 @@ Locust HTML report per script, and `recon-timeline.csv` (short and over through 
   requests count as failures here; they are not retried.
 * **Where it runs.** GitHub's runners are mostly in the United States, so the times include
   the distance to your region. Compare runs from the same place only.
-* **Data left behind.** Nothing is deleted at the end. Webhook events, recon sets and passkeys
+* **Data left behind.** Only the `jwt` signing keys are deleted at the end. Webhook events, recon sets and passkeys
   expire; lists, variables and TOTP secrets do not.
-* Not covered: `mail`, `sms`, `voice`, `health` and `trace` (on purpose), and `perf`.
+* Not covered: `mail`, `sms`, `voice`, `health` and `trace` (on purpose), and `perf`. `jwt/keys/create` is called only
+  twice, in setup: making RSA keys under load would measure the search for primes.

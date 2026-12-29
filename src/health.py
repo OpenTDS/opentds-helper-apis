@@ -60,8 +60,8 @@ MAIL_WAIT_S = 15            # how long the mail probe waits for its message to a
 RESULT_TTL_S = 7 * 86400
 
 # The services the API exposes.
-SERVICES = ['lists', 'names', 'lock', 'mail', 'sms', 'webhook', 'totp', 'passkey', 'qr', 'perf',
-            'recon', 'voice', 'health', 'trace']
+SERVICES = ['lists', 'names', 'lock', 'mail', 'sms', 'webhook', 'totp', 'passkey', 'jwt', 'qr',
+            'perf', 'recon', 'voice', 'health', 'trace']
 CORE = ('lists', 'lock', 'webhook')
 
 # Known answers. tests/test_health.py recomputes these from the service code, so a
@@ -317,6 +317,41 @@ def probe_passkey(c):
     return {'checked': 'register, sign, signature verified (ES256), counter, clear'}
 
 
+def probe_jwt(c):
+    """Make a key, sign with it, and check the token here against the JWKS a relying party
+    would fetch - through the discovery document, as it would."""
+    from passkey_crypto import OID_EC, OID_P256, b64url_decode, der, der_int, der_seq, es256_verify
+    k = c.call('jwt/keys/create', {'alg': 'ES256', 'kid': 'health-check'})
+    expect(k.get('ref') and k.get('id'), 'jwt/keys/create did not return a key')
+    try:
+        s = c.call('jwt/sign', {'ref': k['ref'], 'life': 60}, method='POST',
+                   body=json.dumps({'sub': c.run_id, 'aud': 'health'}).encode(),
+                   headers={'Content-Type': 'application/json'})
+        doc = c.call('jwt/%s/.well-known/openid-configuration' % k['id'])
+        expect(doc.get('issuer') == k.get('issuer') and doc.get('jwks_uri') == k.get('jwksUrl'),
+               'the discovery document does not match the key', received=doc.get('issuer'))
+        jwk = (c.call('jwt/%s/jwks.json' % k['id']).get('keys') or [{}])[0]
+        try:
+            head, claims, sig = s['token'].split('.')
+            raw_sig = b64url_decode(sig)
+            header, payload = json.loads(b64url_decode(head)), json.loads(b64url_decode(claims))
+            point = b'\x04' + b64url_decode(jwk['x']) + b64url_decode(jwk['y'])
+        except (KeyError, ValueError, TypeError) as e:
+            raise Fail('jwt/sign or the JWKS is malformed', error=str(e))
+        expect(header.get('alg') == 'ES256' and header.get('kid') == jwk.get('kid') == 'health-check',
+               'the token does not name the key in the JWKS', received=header)
+        expect(payload.get('sub') == c.run_id and payload.get('iss') == k.get('issuer'),
+               'jwt/sign changed the claims', received=payload)
+        # A JWT carries r and s side by side; es256_verify takes them in DER.
+        r, v = (int.from_bytes(x, 'big') for x in (raw_sig[:32], raw_sig[32:]))
+        expect(es256_verify(der_seq(der_seq(OID_EC, OID_P256), der(0x03, b'\x00' + point)),
+                            der_seq(der_int(r), der_int(v)), ('%s.%s' % (head, claims)).encode()),
+               'the token signature does not verify against the published JWKS')
+    finally:
+        c.call('jwt/keys/delete', {'ref': k['ref']}, expect=None)
+    return {'checked': 'key made, token signed, verified from the JWKS (ES256), key deleted'}
+
+
 def probe_webhook(c):
     k = c.ns + '.webhook'
     c.call('webhook/clear', {'key': k})
@@ -467,7 +502,7 @@ def _listen(c, ref):
 
 PROBES = {'lists': probe_lists, 'names': probe_names, 'lock': probe_lock, 'mail': probe_mail,
           'sms': probe_sms, 'webhook': probe_webhook, 'totp': probe_totp,
-          'passkey': probe_passkey, 'qr': probe_qr,
+          'passkey': probe_passkey, 'jwt': probe_jwt, 'qr': probe_qr,
           'perf': probe_perf, 'recon': probe_recon, 'voice': probe_voice}
 
 

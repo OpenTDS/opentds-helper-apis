@@ -1,8 +1,8 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: >-
   Test Helper API v1 - public helper endpoints for end-to-end and load test
-  automation (lists, names, lock, mail, sms, webhook, totp, passkey, qr, perf, recon, voice,
-  health, trace) served at
+  automation (lists, names, lock, mail, sms, webhook, totp, passkey, jwt, qr, perf, recon,
+  voice, health, trace) served at
   https://<ApiHostLabel>.<Domain>/v1 with discovery documents at the domain root.
 
 # =============================================================================
@@ -22,11 +22,12 @@ Description: >-
 #
 #  API GATEWAY DEPLOYMENTS: routes are proxy resources, so adding an ACTION
 #  needs only a code change. Adding or removing a SERVICE (resources/methods)
-#  needs the V1Deployment logical id bumped (V1DeploymentG -> V1DeploymentH),
+#  needs the V1Deployment logical id bumped (V1DeploymentH -> V1DeploymentI),
 #  or the stage keeps serving the old routes with no error.
 #
 #  NO AUTHENTICATION by design. Protection is: stage throttling, the mail
-#  recipient allow-list, the passkey relying-party allow-list, the daily voice
+#  recipient allow-list, the passkey relying-party allow-list, the secret signing
+#  reference and capped life of a jwt key, the daily voice
 #  synthesis budget, S3 lifecycle rules and size caps in code.
 # =============================================================================
 
@@ -187,6 +188,14 @@ Parameters:
     Default: 30
     MinValue: 1
     Description: Days a passkey is kept after it was last used (DynamoDB TTL).
+  JwtMaxLifeSeconds:
+    Type: Number
+    Default: 86400
+    MinValue: 60
+    Description: >-
+      The longest, in seconds from now, that a token made by jwt/sign may last.
+      It limits what a leaked token is worth, and a test cannot get round it
+      with its own exp claim.
   VoiceRegion:
     Type: String
     Default: ap-southeast-2
@@ -278,6 +287,8 @@ Metadata:
         Parameters: [SmsDeviceKeys, SmsSendAllowedNumbers, SmsRegion, SmsSendIntervalSeconds]
       - Label: { default: Passkeys }
         Parameters: [PasskeyRpIds, PasskeyRetentionDays]
+      - Label: { default: JSON Web Tokens }
+        Parameters: [JwtMaxLifeSeconds]
       - Label: { default: Voice }
         Parameters: [VoiceRegion, VoiceName, VoiceEngine, VoiceDailyCharacters, VoiceLanguage, VoiceDailyListenSeconds]
       - Label: { default: Build (filled in by deploy.ps1) }
@@ -508,6 +519,22 @@ Resources:
       TimeToLiveSpecification:
         AttributeName: ttl
         Enabled: true
+
+  # jwt: one item per signing key (id = its public id, part = "key"). No TTL: kept until
+  # jwt/keys/delete. The private key is encrypted by the function under the caller's
+  # signing reference, which is not stored, so this table alone cannot sign.
+  JwtTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: id, AttributeType: S }
+        - { AttributeName: part, AttributeType: S }
+      KeySchema:
+        - { AttributeName: id, KeyType: HASH }
+        - { AttributeName: part, KeyType: RANGE }
 
   LockTable:
     Type: AWS::DynamoDB::Table
@@ -1141,6 +1168,28 @@ Resources:
                 Resource:
                   - !GetAtt PasskeyTable.Arn
 
+  JwtRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub 'arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole'
+        - !If [UseTracing, !Sub 'arn:${AWS::Partition}:iam::aws:policy/AWSXRayDaemonWriteAccess', !Ref AWS::NoValue]
+      Policies:
+        - PolicyName: service
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:DeleteItem]
+                Resource:
+                  - !GetAtt JwtTable.Arn
+
   LockRole:
     Type: AWS::IAM::Role
     Properties:
@@ -1542,6 +1591,28 @@ Resources:
           PASSKEY_RP_IDS: !Ref PasskeyRpIds
           PASSKEY_RETENTION_DAYS: !Ref PasskeyRetentionDays
 
+  # Node: its runtime has RSA, ECDSA and EdDSA built in. 1024 MB for the CPU: signing takes
+  # milliseconds, but jwt/keys/create makes RSA keys, and a 4096-bit one takes a few seconds.
+  JwtFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      Runtime: nodejs24.x
+      Handler: jwt.handler
+      Code: ./src
+      Role: !GetAtt JwtRole.Arn
+      MemorySize: 1024
+      Timeout: 29
+      TracingConfig:
+        Mode: !If [UseTracing, Active, PassThrough]
+      Environment:
+        Variables:
+          BUILD_ID: !Ref BuildId
+          BUILD_COMMIT: !Ref BuildCommit
+          DEPLOYED_TIME: !Ref DeployedTime
+          BASE_URL: !Sub 'https://${ApiHostLabel}.${Domain}/v1'
+          JWT_TABLE: !Ref JwtTable
+          JWT_MAX_LIFE_SECONDS: !Ref JwtMaxLifeSeconds
+
   LockFunction:
     Type: AWS::Lambda::Function
     Properties:
@@ -1747,7 +1818,7 @@ Resources:
           BASE_URL: !Sub 'https://${ApiHostLabel}.${Domain}/v1'
           MAIL_DOMAIN: !Ref Domain
           HEALTH_TABLE: !Ref HealthTable
-          HEALTH_FUNCTIONS: !Sub 'lists=${ListsFunction},lists_worker=${ListsWorkerFunction},mail=${MailFunction},mail_inbox=${MailInboxFunction},mail_receive=${MailReceiveFunction},webhook=${WebhookFunction},totp=${TotpFunction},passkey=${PasskeyFunction},lock=${LockFunction},perf=${PerfFunction},recon=${ReconFunction},sms=${SmsFunction},voice=${VoiceFunction},names=${NamesFunction},qr=${QrFunction},discovery=${DiscoveryFunction},trace=${TraceFunction}'
+          HEALTH_FUNCTIONS: !Sub 'lists=${ListsFunction},lists_worker=${ListsWorkerFunction},mail=${MailFunction},mail_inbox=${MailInboxFunction},mail_receive=${MailReceiveFunction},webhook=${WebhookFunction},totp=${TotpFunction},passkey=${PasskeyFunction},jwt=${JwtFunction},lock=${LockFunction},perf=${PerfFunction},recon=${ReconFunction},sms=${SmsFunction},voice=${VoiceFunction},names=${NamesFunction},qr=${QrFunction},discovery=${DiscoveryFunction},trace=${TraceFunction}'
 
   # ===========================================================================
   # V1 API - /v1/<service> and /v1/<service>/{proxy+}, ANY method, Lambda proxy.
@@ -2244,6 +2315,45 @@ Resources:
         IntegrationHttpMethod: POST
         Uri: !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${PasskeyFunction.Arn}/invocations'
 
+  # ---- /v1/jwt
+  JwtResource:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      RestApiId: !Ref V1Api
+      ParentId: !GetAtt V1Api.RootResourceId
+      PathPart: 'jwt'
+
+  JwtMethod:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref V1Api
+      ResourceId: !Ref JwtResource
+      HttpMethod: ANY
+      AuthorizationType: NONE
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${JwtFunction.Arn}/invocations'
+
+  JwtProxyResource:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      RestApiId: !Ref V1Api
+      ParentId: !Ref JwtResource
+      PathPart: '{proxy+}'
+
+  JwtProxyMethod:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref V1Api
+      ResourceId: !Ref JwtProxyResource
+      HttpMethod: ANY
+      AuthorizationType: NONE
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${JwtFunction.Arn}/invocations'
+
   # ---- /v1/qr
   QrResource:
     Type: AWS::ApiGateway::Resource
@@ -2512,6 +2622,14 @@ Resources:
       Principal: apigateway.amazonaws.com
       SourceArn: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${V1Api}/*'
 
+  JwtInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref JwtFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${V1Api}/*'
+
   QrInvokePermission:
     Type: AWS::Lambda::Permission
     Properties:
@@ -2621,9 +2739,9 @@ Resources:
         application/json: '{"error": $context.error.messageString, "gatewayError": "$context.error.responseType"}'
 
   # Bump this logical id when V1Api resources or methods change.
-  V1DeploymentG:
+  V1DeploymentH:
     Type: AWS::ApiGateway::Deployment
-    DependsOn: [V1RootMethod, V1ProxyMethod, ListsMethod, ListsProxyMethod, NamesMethod, NamesProxyMethod, LockMethod, LockProxyMethod, MailMethod, MailProxyMethod, MailPopMethod, MailResetMethod, MailClearMethod, SmsMethod, SmsProxyMethod, VoiceMethod, VoiceProxyMethod, WebhookMethod, WebhookProxyMethod, TotpMethod, TotpProxyMethod, PasskeyMethod, PasskeyProxyMethod, QrMethod, QrProxyMethod, PerfMethod, PerfProxyMethod, ReconMethod, ReconProxyMethod, HealthMethod, HealthProxyMethod, TraceMethod, TraceProxyMethod, V1Default4xxResponse, V1Default5xxResponse]
+    DependsOn: [V1RootMethod, V1ProxyMethod, ListsMethod, ListsProxyMethod, NamesMethod, NamesProxyMethod, LockMethod, LockProxyMethod, MailMethod, MailProxyMethod, MailPopMethod, MailResetMethod, MailClearMethod, SmsMethod, SmsProxyMethod, VoiceMethod, VoiceProxyMethod, WebhookMethod, WebhookProxyMethod, TotpMethod, TotpProxyMethod, PasskeyMethod, PasskeyProxyMethod, JwtMethod, JwtProxyMethod, QrMethod, QrProxyMethod, PerfMethod, PerfProxyMethod, ReconMethod, ReconProxyMethod, HealthMethod, HealthProxyMethod, TraceMethod, TraceProxyMethod, V1Default4xxResponse, V1Default5xxResponse]
     Properties:
       RestApiId: !Ref V1Api
 
@@ -2631,7 +2749,7 @@ Resources:
     Type: AWS::ApiGateway::Stage
     Properties:
       RestApiId: !Ref V1Api
-      DeploymentId: !Ref V1DeploymentG
+      DeploymentId: !Ref V1DeploymentH
       StageName: live
       TracingEnabled: !If [UseTracing, true, false]
       MethodSettings:
