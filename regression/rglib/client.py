@@ -132,8 +132,8 @@ class Api:
                 p = p[len(prefix):]
         else:
             p = path
-        # jwt/<id>/jwks.json: the one place an id is in the path
-        return re.sub(r'^/jwt/[0-9a-f]{20}/', '/jwt/{id}/', '/' + p.strip('/').lower())
+        # jwt/<id>/jwks.json, idp/<id>/token: the places an id is in the path
+        return re.sub(r'^/(jwt|idp)/[0-9a-f]{20}/', r'/\1/{id}/', '/' + p.strip('/').lower())
 
     def check_contract(self, resp, path):
         problem = self.spec.check(self.spec_path(path), resp.method, resp.status, resp.headers, resp.content)

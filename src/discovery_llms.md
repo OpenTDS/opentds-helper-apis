@@ -38,7 +38,7 @@ Every example in this file is a complete URL. Replace the values after `=` with 
 ```
 
 * Everything in the path is lower case, single words, no hyphens, no underscores, no camelCase.
-* Services: `lists`, `names`, `lock`, `mail`, `sms`, `webhook`, `totp`, `passkey`, `jwt`, `qr`, `perf`, `recon`, `voice`, `health`, `trace`.
+* Services: `lists`, `names`, `lock`, `mail`, `sms`, `webhook`, `totp`, `passkey`, `jwt`, `idp`, `qr`, `perf`, `recon`, `voice`, `health`, `trace`.
 * `GET /v1` returns a JSON index of all services.
 * `GET /v1/<service>` returns a JSON list of that service's actions.
 * Path segments are matched case-insensitively too (`/v1/lists/LIST` works), but always write them lower case.
@@ -48,9 +48,10 @@ Every example in this file is a complete URL. Replace the values after `=` with 
 ### 1.2 HTTP methods
 
 * **Every endpoint answers GET.** You can drive the whole API with nothing but URLs. When in doubt, use GET.
-* Fifteen endpoints also accept a request body with POST: `lists/import`, `mail/send`, `mail/attachments/save`, `passkey/register`, `passkey/sign`, `jwt/keys/save`, `jwt/sign`, `jwt/verify`, `recon/expect`, `recon/confirm`, `voice/say`, `voice/save`, `voice/listen`, `voice/find`, `voice/compare`. For these the query-string parameters are identical in GET and POST; POST just lets you send a large body.
+* Sixteen endpoints also accept a request body with POST: `lists/import`, `mail/send`, `mail/attachments/save`, `passkey/register`, `passkey/sign`, `jwt/keys/save`, `jwt/sign`, `jwt/verify`, `idp/users/save`, `recon/expect`, `recon/confirm`, `voice/say`, `voice/save`, `voice/listen`, `voice/find`, `voice/compare`. For these the query-string parameters are identical in GET and POST; POST just lets you send a large body.
 * `webhook/receive` accepts ANY method (GET, POST, PUT, PATCH, DELETE…) because it is the target your system-under-test calls.
 * `sms/receive` is POST only and needs a secret header (see Section 3.5). Normal callers never use it.
+* `idp/{id}/token`, `introspect` and `revoke` are POST only, because OAuth says so. The application calls them.
 * All other endpoints ignore the method: a POST with query parameters behaves exactly like the GET.
 * `OPTIONS` returns 204 with CORS headers.
 
@@ -86,8 +87,8 @@ These names mean the same thing in every service.
 | `key` | A namespace or item name YOU choose. 1–128 characters. Allowed: letters, digits and `. _ - : @ + =`. Must start with a letter, digit or `+`. **Case-sensitive** (`Users` and `users` are different keys). A `+` must be sent as `%2B`, because a bare `+` in a URL becomes a space. |
 | `address` | An email address. This is the mail catcher's namespace. Case-insensitive. |
 | `name` | A named item inside a key: a variable or a counter. |
-| `user` | A user inside a key (`totp`, `passkey`). |
-| `ref` | A handle the API gave you earlier that you pass back: an import reference, a received-attachment reference, a lock reference, a generated utterance (`v…`), a listening (`h…`), a key's signing reference (`j…`: secret). Never invent one. |
+| `user` | A user inside a key (`totp`, `passkey`), or of an identity provider (`idp`). |
+| `ref` | A handle the API gave you earlier that you pass back: an import reference, a received-attachment reference, a lock reference, a generated utterance (`v…`), a listening (`h…`), a key's signing reference (`j…`: secret), an identity provider's reference (`i…`: secret). Never invent one. |
 | `value` | The thing being stored. |
 | `text` / `text64` | Literal text (a QR payload, a search term, the words to speak, the words expected to be heard). |
 | `wait` | Seconds to hold the request open waiting for something to happen. Range 0–20 (0–25 for `lists/import`). `wait=0` returns immediately. Default 0, except `voice/listen`, `voice/find` and `voice/compare`, where it is 20: they have nothing to return until the audio is transcribed. |
@@ -119,8 +120,8 @@ The same verb means the same thing in every service.
 | `acquire` / `release` | Take / give back a lock. |
 | `send` / `receive` | Outbound / inbound message. |
 | `register` / `sign` | Create a passkey / sign in with one (`passkey`): answer the application's registration or sign-in challenge as an authenticator would. `jwt/sign` signs claims and returns a token. |
-| `create` / `verify` | Make a key pair and keep it / say whether a token is good (`jwt` only). |
-| `save` | Store a file, or a private key (`jwt/keys/save`). |
+| `create` / `verify` | Make a key pair and keep it / say whether a token is good (`jwt`). `idp/create` makes an identity provider. |
+| `save` | Store a file, a private key (`jwt/keys/save`), or a user or client of an identity provider (`idp`). |
 | `say` | Turn text into spoken audio (`voice` only). The same request always returns the same stored audio. |
 | `listen` | Turn audio into the words spoken in it (`voice` only). The same audio is transcribed once. |
 | `find` | Search inside stored content: a file's text, or the words heard in audio. |
@@ -160,7 +161,7 @@ Load-test tools count non-2xx responses as failures, so these common situations 
 
 ### 1.10 Things that ARE errors
 
-* A named thing that does not exist (`lists/vars/get`, `totp/get`, `mail/attachments/get`, `passkey/get`, an unknown `names` region; `passkey/sign` when no passkey under the key fits; any `jwt` call for a deleted or unknown key) → **404**.
+* A named thing that does not exist (`lists/vars/get`, `totp/get`, `mail/attachments/get`, `passkey/get`, an unknown `names` region; `passkey/sign` when no passkey under the key fits; any `jwt` or `idp` call for a deleted or unknown key or provider) → **404**.
 * Not permitted (`mail/send` with a `from` outside the mail domain or a `to` that is not allowed; `sms/send` to an unregistered number; `sms/mocksend` to a registered one; a `passkey` call for a relying party not on the deployment's list) → **403**, with the allowed values or a `hint` in the body.
 * A conflict `passkey` will not resolve by guessing → **409**: `passkey/sign` when several passkeys fit (the body lists `candidates`), `passkey/register` when the options exclude a passkey the key already holds, or the key already holds 100.
 * Too fast (`sms/send` more than once per 10 s per handset) → **429** with `retryAfterSeconds`.
@@ -190,7 +191,7 @@ with extra fields when they help: `hint` (what to do instead), `allowed` (the va
 * **Speed is of the essence.** These endpoints are called from inside running tests, so each call is meant to answer quickly and do one small thing. Do not use them as a data warehouse: anything that has to read a whole large key at the end of a run gets slower as the key grows, and fails at 29 seconds. When a run will produce more data than a limit below, have the test script pick out and store what matters **as it happens** (for slow records, see *Large runs* in 3.10).
 * The gateway gives up at 29 seconds, so `wait` is capped at 20 s (25 s for `lists/import`).
 * A request body is capped at about 4 MB. Anything larger (up to 50 MB for list imports, 100 MB for mail attachments) must go to S3 via an `upload/url` presigned POST.
-* Received email and its attachments are kept 7 days; uploaded import files 90 days; raw `perf` points 7 days; locks at most 60 s; generated `voice` utterances 30 days after their last use; a `recon` key 30 days after its first write; a passkey 30 days after its last use; audio given to `voice/listen`, and its words, 30 days. Lists, variables, counters, the cleanup register, TOTP secrets, `jwt` keys, saved attachments and saved audio do not expire.
+* Received email and its attachments are kept 7 days; uploaded import files 90 days; raw `perf` points 7 days; locks at most 60 s; generated `voice` utterances 30 days after their last use; a `recon` key 30 days after its first write; a passkey 30 days after its last use; audio given to `voice/listen`, and its words, 30 days. Lists, variables, counters, the cleanup register, TOTP secrets, `jwt` keys, `idp` providers, saved attachments and saved audio do not expire.
 * One `voice/say` utterance is at most 3000 characters. Audio POSTed to `voice/listen` is at most 4096 KB (about 87 s of 24 kHz samples, 131 s at 16 kHz; much longer as MP3).
 
 ### 1.12 Where the answer is in the response
@@ -224,6 +225,8 @@ Different services put the thing you asked for in different fields. Read these, 
 | `jwt/keys/create`, `jwt/keys/save` | `ref` (secret: store it now), `issuer`, `jwksUrl` | 400, 422 (encrypted key) |
 | `jwt/sign` | `token` (or the whole body with `format=token`) | 404 (no such key) |
 | `jwt/verify` | `valid`, `reasons` | `valid: false` (200) |
+| `idp/create` | `ref` (secret: store it now), `issuer` and the other addresses | 400 |
+| `idp/clients/save` | `secret` (shown when made), `client` | 404 (no such provider) |
 | `qr/get` | `png` / `dataUri` (json) or the image (svg) | — |
 | `perf/stats` | count, mean, `p<nn>` fields | `count: 0` |
 | `voice/say`, `voice/get` | `data` (base64 audio) or `url`; plus `ref`, `text`, `durationMs`, `tags[]` | 404 for an unknown `ref`/`key` |
@@ -277,6 +280,8 @@ Different services put the thing you asked for in different fields. Read these, 
 | Get a signed JWT (ID token or access token) with claims I choose, without logging in | `jwt/sign`, with a key from `jwt/keys/save` or `jwt/keys/create` — recipe 4.24 |
 | Check the application refuses a bad token (expired, tampered, unsigned, unknown key) | `jwt/sign` with `corrupt=`, `life=-60` or `delay=` — the table at the end of 3.15 |
 | Find out why a token is refused | `jwt/verify` |
+| Test that an application accepts a federated login (single sign-on) through an identity provider I control | `idp/create`, `idp/clients/save`, `idp/users/save` — recipe 4.25 |
+| Test what an application does when the user signed in with MFA, without it, too long ago, or was refused | `idp/methods/save`, then `method=` on the user or at the sign-in — 3.16 |
 | Generate a QR code image | `qr/get` |
 | Record response times and get percentiles | `perf/add` then `perf/stats` |
 | Fail a pipeline if performance is too slow | `perf/assert` |
@@ -2538,7 +2543,117 @@ The public key set, and the OpenID Connect discovery document. You do not call t
 
 ---
 
-### 3.16 Discovery documents
+### 3.16 `idp` — an OpenID Connect identity provider to federate an application with
+
+**Concept.** `jwt` makes tokens and stops there. `idp` is the whole provider: users with passwords, clients (applications), a sign-in page, codes, tokens, userinfo and logout. Use it to test that an application accepts a federated login: Salesforce, Amazon Cognito, or anything that takes an OpenID Connect provider. Each provider is separate, with its own issuer, key, users and clients.
+
+**Two names per provider**, as in `jwt`. `ref` is **secret** (starts with `i`, shown only once): whoever has it can add users, and so sign in to every application that trusts the provider. `id` is public, in the issuer. **Never connect a production application to a provider on a shared deployment**: deploy your own copy.
+
+**Made-up users only.** Nothing expires except tokens: a provider is kept until `idp/delete`.
+
+#### `idp/create` — make a provider
+
+`life`: seconds its access and ID tokens last (default 3600, from 60 to `maxLifeSeconds` at `GET {BASE_URL}/idp`).
+
+```
+{BASE_URL}/idp/create
+```
+
+→ `ref` (secret), `id`, `issuer`, `openidConfigurationUrl`, `authorizeUrl`, `tokenUrl`, `userinfoUrl`, `jwksUrl`, `introspectUrl`, `revokeUrl`, `logoutUrl`. `{BASE_URL}/idp/get?id=…` returns the same without `ref`. `idp/delete?ref=…` removes the provider and everything in it (`more: true`: call again).
+
+#### `idp/users/save` (GET or POST) — add or change a user
+
+| Param | Req | Meaning |
+|---|---|---|
+| `ref` | * | The provider's reference |
+| `user` | * | The user name |
+| `password` | | Default: made up for a new user and returned; unchanged for an existing one |
+| `sub` | | The subject, how the application knows the user. Default: a new UUID. Cannot be changed later (409) |
+| `method` | | The user's own sign-in method (below). `none` takes it away |
+| (body) / `claims64` | | Claims for the ID token and userinfo: a JSON object, at most 8 KB |
+
+```
+POST {BASE_URL}/idp/users/save?ref=<ref>&user=ann&password=made-up-1
+{"email": "ann@example.com", "email_verified": true, "name": "Ann Test", "given_name": "Ann", "family_name": "Test"}
+```
+
+Every claim is sent whatever scopes are asked for. `{BASE_URL}/idp/users/list?ref=…` (`limit`) lists them, `{BASE_URL}/idp/users/delete?ref=…&user=…` removes one.
+
+#### `idp/clients/save` — register an application
+
+| Param | Req | Meaning |
+|---|---|---|
+| `ref` | * | The provider's reference |
+| `client` | | The `client_id`. Default: made up |
+| `redirect` | | The application's callback address, exact. Up to 10, separated by spaces |
+| `logout` | | Where a logout may return |
+| `public` | | `true`: no secret, PKCE required (browser and mobile applications) |
+| `newsecret` | | `true`: replace the secret |
+
+```
+{BASE_URL}/idp/clients/save?ref=<ref>&client=crm&redirect=https%3A%2F%2Fapp.example.com%2Fcallback
+```
+
+→ `client`, `secret` (shown only when made), `redirects`. Saving again changes only what you give, so the callback can be added after the application shows it to you. `{BASE_URL}/idp/clients/list?ref=…` lists them, `{BASE_URL}/idp/clients/delete?ref=…&client=…` removes one.
+
+#### `idp/methods/save` — how a user signed in (`amr`, `acr`, `auth_time`), or a refusal
+
+A **sign-in method** is what the provider *says* about a sign-in. The user is still asked only for the password: use it to test what the application does with the answer.
+
+| Param | Req | Meaning |
+|---|---|---|
+| `ref` | * | The provider's reference |
+| `method` | * | A name you choose, e.g. `mfa` |
+| `amr` | | Authentication methods, separated by spaces: any values, e.g. `pwd otp mfa` (RFC 8176 has a list) |
+| `acr` | | The level, e.g. `urn:example:loa:2` |
+| `age` | | Seconds ago that the user signed in, for `auth_time` (default 0) |
+| `error` | | Refuse the sign-in with this OAuth error, e.g. `access_denied`, `unmet_authentication_requirements`. Not with the three above |
+
+```
+{BASE_URL}/idp/methods/save?ref=<ref>&method=mfa&amr=pwd%20otp%20mfa&acr=urn:example:loa:2
+{BASE_URL}/idp/methods/save?ref=<ref>&method=stale&amr=pwd&age=7200
+{BASE_URL}/idp/methods/save?ref=<ref>&method=refused&error=access_denied
+```
+
+Which one a sign-in uses, first that applies:
+
+1. **Chosen for this sign-in:** the list `#method` on the sign-in page, or the form field `method` (at `authorize`, or at `token` with the password grant). `none` = no method.
+2. **The user's own:** `idp/users/save?…&method=mfa`. Such a user always signs in that way, whatever the application asks for: use it to test a user who cannot step up.
+3. **Asked for by the application:** a method whose `acr` is in `acr_values`.
+4. None: no `amr` or `acr`, unless the user carries them as ordinary claims.
+
+The method decides both `amr` and `acr`; what it leaves out is left out of the token. They are in the ID token, the access token (with `auth_time`), userinfo and introspection, and stay with that sign-in through every refresh. `{BASE_URL}/idp/methods/list?ref=…` lists them, `{BASE_URL}/idp/methods/delete?ref=…&method=…` removes one. At most 50 a provider.
+
+#### What the application uses
+
+You do not usually call these: you give the application `issuer`, or the addresses.
+
+| Address | What |
+|---|---|
+| `idp/{id}/.well-known/openid-configuration` | Discovery document |
+| `idp/{id}/jwks.json` | Public key |
+| `idp/{id}/authorize` | The sign-in page. `response_type` `code`, `token`, `id_token` or any combination; `response_mode` `query`, `fragment` or `form_post`; PKCE `S256` or `plain`; `acr_values` |
+| `idp/{id}/token` (POST) | `authorization_code`, `refresh_token`, `password`, `client_credentials`. Client secret in the header or the form |
+| `idp/{id}/userinfo` | The user's claims, for an access token |
+| `idp/{id}/introspect` (POST), `idp/{id}/revoke` (POST) | RFC 7662, RFC 7009 |
+| `idp/{id}/logout` | Sends the browser to a registered `logout` address |
+
+Their errors have the OAuth form: `{"error": "invalid_grant", "error_description": "…"}`.
+
+**Without a browser.** POST the authorization request with `username` and `password`, do not follow the redirect, and take `code` from the `Location` of the 302 (a wrong password is a 401):
+
+```
+POST {BASE_URL}/idp/<id>/authorize        (application/x-www-form-urlencoded)
+client_id=crm&redirect_uri=<exact>&response_type=code&scope=openid&state=<state>&nonce=<nonce>&username=ann&password=made-up-1
+```
+
+In a browser test the fields are `#username` and `#password`, and the button is `#signin`.
+
+**What differs from a production provider.** There is no session: every sign-in asks for the password, and `prompt=none` answers `login_required`. Errors are shown on a page with a link back, not redirected. There is no lockout after wrong passwords. For bad tokens (expired, tampered, wrong key), use `jwt/sign`.
+
+---
+
+### 3.17 Discovery documents
 
 | URL | What |
 |---|---|
@@ -3137,6 +3252,26 @@ IN EVERY SCRIPT
 * Under load, sign once per virtual user and use the token until shortly before it expires, as a real client would. Signing on every request tests this API as much as the application.
 * If the application refuses a good token, `jwt/verify` with `aud=` and `iss=` set to what it expects shows which part does not match. After that, check that it can reach `jwksUrl` from where it runs.
 
+### 4.25 Test a federated login, with your own identity provider
+
+```
+ONCE
+1.  idp/create                                                   → ref, issuer, authorizeUrl, tokenUrl, userinfoUrl
+2.  idp/clients/save?ref=<ref>&client=<name>                     → secret
+3.  In the application, add an OpenID Connect provider with the issuer (or the three
+    addresses), the client and the secret. It shows its callback address.
+4.  idp/clients/save?ref=<ref>&client=<name>&redirect=<callback>
+5.  POST idp/users/save?ref=<ref>&user=<user>&password=<made up>  body: the claims it needs
+
+IN EVERY TEST
+6.  Open the application's own login page and choose the provider.
+7.  Fill #username and #password, click #signin. The browser returns to the application, signed in.
+```
+
+* Give the application's user mapping what it needs: most want `email`, `given_name` and `family_name`.
+* For many virtual users, save them once and hand them out from a list (`lists/cyclepop`).
+* Step by step for Salesforce, Microsoft Power Pages (Dynamics 365 portals) and Amazon Cognito: `docs/federation.md` in the source repository.
+
 ## 5. Errors and troubleshooting
 
 | Symptom | Likely cause | Fix |
@@ -3150,6 +3285,10 @@ IN EVERY SCRIPT
 | The application says the counter went backwards | Two virtual users signed in with the same device-bound (`synced=false`) passkey at once | Keep the default `synced=true`, or give each virtual user its own passkey |
 | The application refuses every token from `jwt/sign` | It does not trust the key (wrong `kid`, issuer or JWKS address), or expects another `aud`, `alg` or claim | `jwt/verify?iss=…&aud=…`, and compare `header` and `claims` with a real token |
 | The signing reference (`ref`) of a `jwt` key is lost | It is shown once and not stored | Save or create the key again |
+| The `idp` sign-in page says the `redirect_uri` is not registered | It must match exactly: scheme, case, path, trailing slash | The page shows what was sent: pass that to `idp/clients/save?…&redirect=` |
+| `invalid_client` from `idp/{id}/token` | Wrong secret, or the application is still using an old one | `idp/clients/save?…&newsecret=true`, and put the new secret in the application |
+| The sign-in works but the application then refuses the user | The application's user mapping: a claim it needs is missing, or no user matches | Look at `idp/{id}/userinfo`; add the claim with `idp/users/save` |
+| An `idp` sign-in says there is no such sign-in method | The user's own method, or the one chosen, was deleted or never saved | `idp/methods/list`; save it, or `idp/users/save?…&method=none` |
 | 400 `error` mentions a parameter | Missing or malformed parameter | Read `hint`; check spelling; check required `*` params |
 | 400 about `key` | Invalid characters, or starts with the wrong character | Letters, digits, `. _ - : @ + =` only; start with letter/digit/`+`; `+` as `%2B` |
 | 403 from `mail/send` | `from` not at `{MAIL_DOMAIN}`, or `to` not allowed | Send from `@{MAIL_DOMAIN}`; send to `@{MAIL_DOMAIN}` or an allow-listed address (the body lists them) |
@@ -3277,6 +3416,7 @@ IN EVERY SCRIPT
 * **Discoverable passkey** — one the authenticator can offer without being told the user name (a usernameless sign-in).
 * **JWT (JSON Web Token)** — a set of claims (who the user is, for whom, until when) signed by an issuer. Anyone can read it; only the holder of the private key can make one.
 * **JWKS** — the public keys an issuer publishes, by `kid`, so applications can check its tokens.
+* **Identity provider (IdP)** — the service that signs users in for other applications. `idp` makes one for tests; the application that trusts it is the relying party, or client.
 * **Registered handset** — a real phone running the capture app, able to receive real texts and post them to `sms/receive`.
 * **Mocked** — an SMS that was simulated with `sms/mocksend` rather than received by a handset.
 * **Epoch seconds** — whole seconds since 1970-01-01 UTC. `1760054400` is 2025-10-10 00:00:00 UTC. Not milliseconds.

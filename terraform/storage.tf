@@ -17,6 +17,7 @@ locals {
     totp           = { hash = ["key", "S"], range = ["user", "S"], ttl = null }
     passkey        = { hash = ["key", "S"], range = ["cred", "S"], ttl = "ttl" }
     jwt            = { hash = ["id", "S"], range = ["part", "S"], ttl = null }
+    idp            = { hash = ["id", "S"], range = ["part", "S"], ttl = "ttl" }
     perf           = { hash = ["PK", "S"], range = ["SK", "S"], ttl = "ttl" }
     # PK "budget" / SK <UTC day>: characters sent to Polly that day.
     voice = { hash = ["PK", "S"], range = ["SK", "S"], ttl = "ttl" }

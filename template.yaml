@@ -1,7 +1,7 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: >-
   Test Helper API v1 - public helper endpoints for end-to-end and load test
-  automation (lists, names, lock, mail, sms, webhook, totp, passkey, jwt, qr, perf, recon,
+  automation (lists, names, lock, mail, sms, webhook, totp, passkey, jwt, idp, qr, perf, recon,
   voice, health, trace) served at
   https://<ApiHostLabel>.<Domain>/v1 with discovery documents at the domain root.
 
@@ -22,7 +22,7 @@ Description: >-
 #
 #  API GATEWAY DEPLOYMENTS: routes are proxy resources, so adding an ACTION
 #  needs only a code change. Adding or removing a SERVICE (resources/methods)
-#  needs the V1Deployment logical id bumped (V1DeploymentH -> V1DeploymentI),
+#  needs the V1Deployment logical id bumped (V1DeploymentI -> V1DeploymentJ),
 #  or the stage keeps serving the old routes with no error.
 #
 #  NO AUTHENTICATION by design. Protection is: stage throttling, the mail
@@ -193,7 +193,8 @@ Parameters:
     Default: 86400
     MinValue: 60
     Description: >-
-      The longest, in seconds from now, that a token made by jwt/sign may last.
+      The longest, in seconds from now, that a token made by jwt/sign or an
+      idp provider may last.
       It limits what a leaked token is worth, and a test cannot get round it
       with its own exp claim.
   VoiceRegion:
@@ -287,7 +288,7 @@ Metadata:
         Parameters: [SmsDeviceKeys, SmsSendAllowedNumbers, SmsRegion, SmsSendIntervalSeconds]
       - Label: { default: Passkeys }
         Parameters: [PasskeyRpIds, PasskeyRetentionDays]
-      - Label: { default: JSON Web Tokens }
+      - Label: { default: JSON Web Tokens and identity providers }
         Parameters: [JwtMaxLifeSeconds]
       - Label: { default: Voice }
         Parameters: [VoiceRegion, VoiceName, VoiceEngine, VoiceDailyCharacters, VoiceLanguage, VoiceDailyListenSeconds]
@@ -535,6 +536,26 @@ Resources:
       KeySchema:
         - { AttributeName: id, KeyType: HASH }
         - { AttributeName: part, KeyType: RANGE }
+
+  # idp: identity providers. Under a provider's public id: "provider" (with its signing key),
+  # user#, sub# and client#, kept until deleted. Codes, refresh tokens and revoked tokens have
+  # rows of their own, removed by ttl. Passwords and secrets are stored hashed; the signing key
+  # is not encrypted beyond DynamoDB's own encryption, because applications use it without ref.
+  IdpTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: id, AttributeType: S }
+        - { AttributeName: part, AttributeType: S }
+      KeySchema:
+        - { AttributeName: id, KeyType: HASH }
+        - { AttributeName: part, KeyType: RANGE }
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
 
   LockTable:
     Type: AWS::DynamoDB::Table
@@ -1190,6 +1211,28 @@ Resources:
                 Resource:
                   - !GetAtt JwtTable.Arn
 
+  IdpRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub 'arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole'
+        - !If [UseTracing, !Sub 'arn:${AWS::Partition}:iam::aws:policy/AWSXRayDaemonWriteAccess', !Ref AWS::NoValue]
+      Policies:
+        - PolicyName: service
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:Query, dynamodb:DeleteItem, dynamodb:BatchWriteItem]
+                Resource:
+                  - !GetAtt IdpTable.Arn
+
   LockRole:
     Type: AWS::IAM::Role
     Properties:
@@ -1613,6 +1656,27 @@ Resources:
           JWT_TABLE: !Ref JwtTable
           JWT_MAX_LIFE_SECONDS: !Ref JwtMaxLifeSeconds
 
+  # Node, and 1024 MB, for the reasons above; password hashing also needs the CPU.
+  IdpFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      Runtime: nodejs24.x
+      Handler: idp.handler
+      Code: ./src
+      Role: !GetAtt IdpRole.Arn
+      MemorySize: 1024
+      Timeout: 29
+      TracingConfig:
+        Mode: !If [UseTracing, Active, PassThrough]
+      Environment:
+        Variables:
+          BUILD_ID: !Ref BuildId
+          BUILD_COMMIT: !Ref BuildCommit
+          DEPLOYED_TIME: !Ref DeployedTime
+          BASE_URL: !Sub 'https://${ApiHostLabel}.${Domain}/v1'
+          IDP_TABLE: !Ref IdpTable
+          JWT_MAX_LIFE_SECONDS: !Ref JwtMaxLifeSeconds
+
   LockFunction:
     Type: AWS::Lambda::Function
     Properties:
@@ -1818,7 +1882,7 @@ Resources:
           BASE_URL: !Sub 'https://${ApiHostLabel}.${Domain}/v1'
           MAIL_DOMAIN: !Ref Domain
           HEALTH_TABLE: !Ref HealthTable
-          HEALTH_FUNCTIONS: !Sub 'lists=${ListsFunction},lists_worker=${ListsWorkerFunction},mail=${MailFunction},mail_inbox=${MailInboxFunction},mail_receive=${MailReceiveFunction},webhook=${WebhookFunction},totp=${TotpFunction},passkey=${PasskeyFunction},jwt=${JwtFunction},lock=${LockFunction},perf=${PerfFunction},recon=${ReconFunction},sms=${SmsFunction},voice=${VoiceFunction},names=${NamesFunction},qr=${QrFunction},discovery=${DiscoveryFunction},trace=${TraceFunction}'
+          HEALTH_FUNCTIONS: !Sub 'lists=${ListsFunction},lists_worker=${ListsWorkerFunction},mail=${MailFunction},mail_inbox=${MailInboxFunction},mail_receive=${MailReceiveFunction},webhook=${WebhookFunction},totp=${TotpFunction},passkey=${PasskeyFunction},jwt=${JwtFunction},idp=${IdpFunction},lock=${LockFunction},perf=${PerfFunction},recon=${ReconFunction},sms=${SmsFunction},voice=${VoiceFunction},names=${NamesFunction},qr=${QrFunction},discovery=${DiscoveryFunction},trace=${TraceFunction}'
 
   # ===========================================================================
   # V1 API - /v1/<service> and /v1/<service>/{proxy+}, ANY method, Lambda proxy.
@@ -2354,6 +2418,45 @@ Resources:
         IntegrationHttpMethod: POST
         Uri: !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${JwtFunction.Arn}/invocations'
 
+  # ---- /v1/idp
+  IdpResource:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      RestApiId: !Ref V1Api
+      ParentId: !GetAtt V1Api.RootResourceId
+      PathPart: 'idp'
+
+  IdpMethod:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref V1Api
+      ResourceId: !Ref IdpResource
+      HttpMethod: ANY
+      AuthorizationType: NONE
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${IdpFunction.Arn}/invocations'
+
+  IdpProxyResource:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      RestApiId: !Ref V1Api
+      ParentId: !Ref IdpResource
+      PathPart: '{proxy+}'
+
+  IdpProxyMethod:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref V1Api
+      ResourceId: !Ref IdpProxyResource
+      HttpMethod: ANY
+      AuthorizationType: NONE
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${IdpFunction.Arn}/invocations'
+
   # ---- /v1/qr
   QrResource:
     Type: AWS::ApiGateway::Resource
@@ -2630,6 +2733,14 @@ Resources:
       Principal: apigateway.amazonaws.com
       SourceArn: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${V1Api}/*'
 
+  IdpInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref IdpFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${V1Api}/*'
+
   QrInvokePermission:
     Type: AWS::Lambda::Permission
     Properties:
@@ -2739,9 +2850,9 @@ Resources:
         application/json: '{"error": $context.error.messageString, "gatewayError": "$context.error.responseType"}'
 
   # Bump this logical id when V1Api resources or methods change.
-  V1DeploymentH:
+  V1DeploymentI:
     Type: AWS::ApiGateway::Deployment
-    DependsOn: [V1RootMethod, V1ProxyMethod, ListsMethod, ListsProxyMethod, NamesMethod, NamesProxyMethod, LockMethod, LockProxyMethod, MailMethod, MailProxyMethod, MailPopMethod, MailResetMethod, MailClearMethod, SmsMethod, SmsProxyMethod, VoiceMethod, VoiceProxyMethod, WebhookMethod, WebhookProxyMethod, TotpMethod, TotpProxyMethod, PasskeyMethod, PasskeyProxyMethod, JwtMethod, JwtProxyMethod, QrMethod, QrProxyMethod, PerfMethod, PerfProxyMethod, ReconMethod, ReconProxyMethod, HealthMethod, HealthProxyMethod, TraceMethod, TraceProxyMethod, V1Default4xxResponse, V1Default5xxResponse]
+    DependsOn: [V1RootMethod, V1ProxyMethod, ListsMethod, ListsProxyMethod, NamesMethod, NamesProxyMethod, LockMethod, LockProxyMethod, MailMethod, MailProxyMethod, MailPopMethod, MailResetMethod, MailClearMethod, SmsMethod, SmsProxyMethod, VoiceMethod, VoiceProxyMethod, WebhookMethod, WebhookProxyMethod, TotpMethod, TotpProxyMethod, PasskeyMethod, PasskeyProxyMethod, JwtMethod, JwtProxyMethod, IdpMethod, IdpProxyMethod, QrMethod, QrProxyMethod, PerfMethod, PerfProxyMethod, ReconMethod, ReconProxyMethod, HealthMethod, HealthProxyMethod, TraceMethod, TraceProxyMethod, V1Default4xxResponse, V1Default5xxResponse]
     Properties:
       RestApiId: !Ref V1Api
 
@@ -2749,7 +2860,7 @@ Resources:
     Type: AWS::ApiGateway::Stage
     Properties:
       RestApiId: !Ref V1Api
-      DeploymentId: !Ref V1DeploymentH
+      DeploymentId: !Ref V1DeploymentI
       StageName: live
       TracingEnabled: !If [UseTracing, true, false]
       MethodSettings:

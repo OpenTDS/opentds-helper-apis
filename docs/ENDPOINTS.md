@@ -124,6 +124,31 @@ JWKS addresses. Keys are kept until deleted; tokens last at most `JwtMaxLifeSeco
 | `jwt/{id}/jwks.json` | — (fetched by the application) |
 | `jwt/{id}/.well-known/openid-configuration` | — (fetched by the application) |
 
+## idp — an OpenID Connect identity provider
+
+New in 1.7.0. A provider with users, clients and a sign-in page, to federate an application with. `ref`
+(secret, shown once) changes it; `id` (public) is in the issuer. Kept until deleted.
+
+| v1 | Params |
+|---|---|
+| `idp/create` | `life` (default 3600) |
+| `idp/get` | `id` or `ref` |
+| `idp/delete` | `ref`* |
+| `idp/users/save` (+POST; body = the claims JSON) | `ref`*, `user`*, `password`, `sub`, `method`, `claims64` (GET) |
+| `idp/users/list` | `ref`*, `limit` |
+| `idp/users/delete` | `ref`*, `user`* |
+| `idp/clients/save` | `ref`*, `client`, `redirect`, `logout`, `public`, `newsecret` |
+| `idp/clients/list` | `ref`*, `limit` |
+| `idp/clients/delete` | `ref`*, `client`* |
+| `idp/methods/save` | `ref`*, `method`*, `amr`, `acr`, `age`, `error` |
+| `idp/methods/list` | `ref`*, `limit` |
+| `idp/methods/delete` | `ref`*, `method`* |
+| `idp/{id}/.well-known/openid-configuration`, `idp/{id}/jwks.json` | — (fetched by the application) |
+| `idp/{id}/authorize` | OpenID Connect parameters; POST with `username`, `password` and optionally `method` signs in |
+| `idp/{id}/token`, `introspect`, `revoke` (POST) | OAuth form parameters |
+| `idp/{id}/userinfo` | — (`Authorization: Bearer`) |
+| `idp/{id}/logout` | `post_logout_redirect_uri`, `id_token_hint`, `client_id`, `state` |
+
 ## qr — QR codes
 
 | v1 | Params | Old |

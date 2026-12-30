@@ -4,8 +4,9 @@
 
     setup    20 new lists, <namespace>_<rand10 from lists/codes>, each created by pushing its
              first person; their ids go in <namespace>_lists. Two jwt signing keys, made for
-             this run and deleted at its end by b_load.py, go in <namespace>_jwt
-    then     names, totp, passkey, webhook, lock, qr, jwt: 90 s each, then finish
+             this run and deleted at its end by b_load.py, go in <namespace>_jwt. So do an
+             identity provider and its two clients, in <namespace>_idp
+    then     names, totp, passkey, webhook, lock, qr, jwt, idp: 90 s each, then finish
 
 Any failure sets the state to 'failed', which stops the other scripts.
 """
@@ -16,7 +17,8 @@ from locust import HttpUser, events, task
 from locust.exception import StopUser
 
 import person
-from ltlib import BASE, JWT_ALGS, JWT_KEYS, LISTS, NS, REGISTRY, SEQUENCE, STATE_SECONDS, checked, control, set_var
+from ltlib import BASE, IDP_CLIENTS, IDP_METHODS, JWT_ALGS, JWT_KEYS, LISTS, NS, REGISTRY, SEQUENCE, STATE_SECONDS, checked, \
+    control, set_var
 
 
 class Cycle(HttpUser):
@@ -45,6 +47,7 @@ class Cycle(HttpUser):
             set_var('load', 'running')
             self.create_lists()
             self.create_keys()
+            self.create_idp()
             due = time.monotonic()
             for state in SEQUENCE:
                 gevent.sleep(max(0, due - time.monotonic()))
@@ -78,6 +81,20 @@ class Cycle(HttpUser):
         for alg in JWT_ALGS:
             key = self.must('/jwt/keys/create', {'alg': alg})
             self.must('/lists/push', {'key': JWT_KEYS, 'ref': key['ref'], 'id': key['id'], 'alg': alg})
+
+    def create_idp(self):
+        """One provider with the two kinds of client there are: one with a secret, one with PKCE."""
+        idp = self.must('/idp/create', {})
+        common = {'ref': idp['ref'], 'id': idp['id'], 'issuer': idp['issuer']}
+        for name, amr in IDP_METHODS.items():
+            self.must('/idp/methods/save', {'ref': idp['ref'], 'method': name, 'amr': ' '.join(amr)})
+        for name, params in (('web', {}), ('spa', {'public': 'true'})):
+            redirect = f'https://{name}.example.com/callback'
+            made = self.must('/idp/clients/save', {'ref': idp['ref'], 'client': name, 'redirect': redirect, **params})
+            if made['secret'] is None and not params:       # tried again after an answer that was lost
+                made = self.must('/idp/clients/save', {'ref': idp['ref'], 'client': name, 'newsecret': 'true'})
+            self.must('/lists/push', {'key': IDP_CLIENTS, **common, 'client': name, 'redirect': redirect,
+                                      **({'secret': made['secret']} if made['secret'] else {})})
 
 
 @events.quitting.add_listener

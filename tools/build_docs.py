@@ -23,7 +23,7 @@ import sys
 import urllib.parse
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-ORDER = ['lists', 'names', 'mail', 'sms', 'totp', 'passkey', 'jwt', 'webhook', 'lock', 'qr', 'perf', 'recon',
+ORDER = ['lists', 'names', 'mail', 'sms', 'totp', 'passkey', 'jwt', 'idp', 'webhook', 'lock', 'qr', 'perf', 'recon',
          'voice', 'health', 'trace']
 VERSION = json.load(open(os.path.join(ROOT, 'src', 'version.json'), encoding='utf-8'))['version']
 
@@ -180,6 +180,7 @@ def build_openapi():
                 'lists, regional names, locks, an email catcher and sender with attachment '
                 'search, a webhook catcher, TOTP codes, a passkey (WebAuthn) authenticator, '
                 'signed JSON Web Tokens with their JWKS and OpenID Connect discovery, '
+                'OpenID Connect identity providers with users and a sign-in page, '
                 'QR codes, performance statistics, '
                 'reconciliation of submitted against processed records '
                 'and spoken utterances for voice interfaces, plus build information and an end-to-end '
@@ -215,7 +216,7 @@ def build_openapi():
 
 # ------------------------------------------------------------------ OpenAPI 3.2
 TAG_SUMMARY = {'lists': 'Lists', 'names': 'Names', 'mail': 'Mail', 'sms': 'SMS', 'totp': 'TOTP',
-               'passkey': 'Passkeys', 'jwt': 'JSON Web Tokens',
+               'passkey': 'Passkeys', 'jwt': 'JSON Web Tokens', 'idp': 'Identity providers',
                'webhook': 'Webhooks', 'lock': 'Locks', 'qr': 'QR codes', 'perf': 'Performance',
                'recon': 'Reconciliation',
                'voice': 'Voice', 'health': 'Health', 'trace': 'Traces', 'discovery': 'Discovery'}

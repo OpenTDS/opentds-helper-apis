@@ -93,7 +93,7 @@ def event(rp, proxy, method='GET'):
 SPEC = json.load(open(os.path.join(ROOT, 'src', 'discovery_openapi.json')))
 # Service actions (not the discovery documents, nor GET /v1/<service> itself).
 DOC_PATHS = [p for p in SPEC['paths'] if p.count('/') >= 2 and not p.startswith('/.')]
-NODE_SERVICES = ('/lists/', '/jwt/')      # their handlers are run below, with node
+NODE_SERVICES = ('/lists/', '/jwt/', '/idp/')      # their handlers are run below, with node
 
 
 def test_every_service_has_resources():
@@ -131,7 +131,7 @@ def test_mail_inbox_actions_route_to_small_function():
 
 
 @pytest.mark.skipif(shutil.which('node') is None, reason='node is not installed')
-@pytest.mark.parametrize('service,function', [('lists', 'ListsFunction'), ('jwt', 'JwtFunction')])
+@pytest.mark.parametrize('service,function', [('lists', 'ListsFunction'), ('jwt', 'JwtFunction'), ('idp', 'IdpFunction')])
 def test_node_routes_are_recognised(service, function):
     node_modules = os.path.join(HERE, 'node', 'node_modules')
     if not os.path.isdir(node_modules):

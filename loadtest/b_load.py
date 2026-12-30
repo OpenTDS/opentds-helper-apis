@@ -7,8 +7,11 @@ Each user starts one iteration every PACE[state] seconds (or straight after the 
 that took longer), so the load is about users / PACE iterations a second.
 """
 import base64
+import hashlib
+import json
 import os
 import time
+import urllib.parse
 
 import gevent
 from locust import HttpUser, events, task
@@ -16,20 +19,34 @@ from locust.exception import StopUser
 from locust.runners import WorkerRunner
 
 import person
-from ltlib import ACTIVE, BASE, JWT_KEYS, NS, StateWatcher, checked, control, jwt_keys, query, set_var
+from ltlib import ACTIVE, BASE, IDP_CLIENTS, IDP_METHODS, JWT_KEYS, NS, StateWatcher, checked, control, idp_clients, jwt_keys, \
+    query, set_var
 from person import code, rnd
 
 # webhook runs faster than names on purpose: it has the same time to take every event off the
 # queues that names had to put them on. At equal rates it would finish with events left over,
 # and recon would (rightly) report them as short.
+# idp makes seven requests an iteration, so it runs slower: about 4 a second for each user, as in names.
 PACE = {'names': 1.0, 'totp': 1.0, 'passkey': 1.0, 'webhook': 0.7, 'lock': 1.0, 'qr': 1.0,
-        'jwt': 1.0}
+        'jwt': 1.0, 'idp': 1.75}
 MAX_ERROR_PERCENT = float(os.environ.get('LOADTEST_MAX_ERROR_PERCENT') or 1)
 
 BASE32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
 TOTP_SECRET_CHARS = 20
 
 watcher = StateWatcher()
+
+
+def token():
+    """32 random bytes as base64url: a challenge, state, nonce or PKCE verifier."""
+    return base64.urlsafe_b64encode(os.urandom(32)).decode().rstrip('=')
+
+
+def claims_of(jwt):
+    part = jwt.split('.')[1]
+    return json.loads(base64.urlsafe_b64decode(part + '=' * (-len(part) % 4)))
+
+
 queues = set()          # webhook queues this process has not yet found empty
 
 
@@ -84,9 +101,8 @@ class Tester(HttpUser):
         if userid:
             # A new device (passkey key) every time: no clashes, and never the 100-per-key limit.
             # localhost is the one relying party every deployment accepts.
-            challenge = base64.urlsafe_b64encode(os.urandom(32)).decode().rstrip('=')
             self.api('/passkey/register', {'key': f'{NS}_device_{code(10)}', 'user': userid,
-                                           'rpid': 'localhost', 'challenge': challenge},
+                                           'rpid': 'localhost', 'challenge': token()},
                      lambda b: None if b['saved'] and b['user'] == userid else 'the passkey was not saved')
 
     def do_webhook(self):
@@ -157,6 +173,76 @@ class Tester(HttpUser):
                  lambda b: None if b['valid'] and b['claims']['sub'] == userid else f"not valid: {b['reasons']}",
                  method='POST', data=signed['token'], headers={'Content-Type': 'text/plain'})
 
+    def do_idp(self):
+        # A federated sign-in: the user is added, a browser signs in, and the application swaps
+        # the code for tokens, reads the user and refreshes. Half the time the application has a
+        # secret, half the time it uses PKCE. The provider checks its own signature at userinfo.
+        userid = self.random_user(rnd.choice(watcher.lists))
+        if not userid:
+            return
+        c = rnd.choice(watcher.clients)
+        # The password is the user id, so users who picked the same person do not lock each other out.
+        if not self.api('/idp/users/save', {'ref': c['ref'], 'user': userid, 'password': userid, 'sub': userid},
+                        lambda b: None if b['sub'] == userid else 'not the user that was asked for',
+                        method='POST', json={'email': f'{userid.lower()}@example.com', 'roles': ['tester']}):
+            return
+        state, nonce, verifier = token(), token(), token()
+        request = {'client_id': c['client'], 'redirect_uri': c['redirect'], 'response_type': 'code',
+                   'scope': 'openid email', 'state': state, 'nonce': nonce}
+        if not c.get('secret'):
+            challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip('=')
+            request.update(code_challenge=challenge, code_challenge_method='S256')
+        method = rnd.choice(sorted(IDP_METHODS))       # the tokens must say so, also after the refresh
+        grant = self.sign_in(c, request, userid, method)
+        if not grant:
+            return
+        tokens = self.oauth(c, {'grant_type': 'authorization_code', 'code': grant, 'redirect_uri': c['redirect'],
+                                **({} if c.get('secret') else {'code_verifier': verifier})}, userid, method, nonce)
+        if not tokens:
+            return
+        checked(self.client, 'idp idp/{id}/userinfo', f"/idp/{c['id']}/userinfo", {},
+                lambda b: None if b['sub'] == userid and b['roles'] == ['tester'] else 'another user came back',
+                headers={'Authorization': 'Bearer ' + tokens['access_token']})
+        self.oauth(c, {'grant_type': 'refresh_token', 'refresh_token': tokens['refresh_token']}, userid, method)
+
+    def sign_in(self, c, request, userid, method):
+        """What the browser does: open the page, submit the form. Returns the code."""
+        path = f"/idp/{c['id']}/authorize"
+        with self.client.get(query(path, request), name='idp idp/{id}/authorize (page)', catch_response=True,
+                             timeout=40) as r:
+            if r.status_code != 200 or 'id="password"' not in r.text:
+                r.failure(f'HTTP {r.status_code}, not the sign-in page: {(r.text or str(r.error))[:200]}')
+                return None
+        # The redirect goes to a made-up application, so it is read, not followed.
+        with self.client.post(path, data={**request, 'username': userid, 'password': userid, 'method': method},
+                             allow_redirects=False, name='idp idp/{id}/authorize (sign in)', catch_response=True, timeout=40) as r:
+            if r.status_code != 302:
+                r.failure(f'HTTP {r.status_code}, not a redirect: {(r.text or str(r.error))[:200]}')
+                return None
+            to = r.headers.get('Location') or ''
+            q = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(to).query))
+            if not to.startswith(c['redirect'] + '?') or q.get('state') != request['state'] or not q.get('code'):
+                r.failure('the redirect is not to the application with a code and its state')
+                return None
+            return q['code']
+
+    def oauth(self, c, form, userid, method, nonce=None):
+        """The token endpoint, as this client calls it. Returns the tokens."""
+        form = {**form, 'client_id': c['client'], **({'client_secret': c['secret']} if c.get('secret') else {})}
+
+        def good(b):
+            try:
+                claims = claims_of(b['id_token'])
+            except (KeyError, IndexError, ValueError):
+                return 'no readable ID token'
+            if tuple(claims.get(k) for k in ('iss', 'aud', 'sub', 'nonce')) != (c['issuer'], c['client'], userid, nonce):
+                return 'the ID token has the wrong issuer, client, user or nonce'
+            if claims.get('amr') != IDP_METHODS[method]:
+                return f"signed in with {method}, but amr is {claims.get('amr')}"
+            return None
+        return checked(self.client, f"idp idp/{{id}}/token ({form['grant_type']})", f"/idp/{c['id']}/token", {}, good,
+                       method='POST', data=form)
+
 
 # ---- start and stop
 @events.test_start.add_listener
@@ -185,6 +271,13 @@ def _stopped(environment, **_):
             control('/lists/clear', {'key': JWT_KEYS})
         except RuntimeError as e:       # untidy, but no reason to fail the run
             print(f'WARNING: the signing keys were not all deleted: {e}', flush=True)
+        try:                            # nor do identity providers
+            for ref in {c['ref'] for c in idp_clients()}:
+                while control('/idp/delete', {'ref': ref})['more']:
+                    pass
+            control('/lists/clear', {'key': IDP_CLIENTS})
+        except RuntimeError as e:
+            print(f'WARNING: the identity provider was not deleted: {e}', flush=True)
 
 
 @events.quitting.add_listener

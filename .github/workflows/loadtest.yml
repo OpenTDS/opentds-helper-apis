@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Test Data Services Pty. Ltd.
 #
-# The ten-minute load test (loadtest/) against a DEPLOYED Test Helper API.
+# The twelve-minute load test (loadtest/) against a DEPLOYED Test Helper API.
 # It calls the public API only: no AWS credentials are needed.
 #
 # Runs by hand (Actions -> Load test -> Run workflow), and after every real deploy:
@@ -22,7 +22,7 @@ on:
         description: Users in the main load, about one iteration a second each (blank = LOADTEST_USERS, or 20)
         required: false
       state_seconds:
-        description: Seconds in each of the seven states
+        description: Seconds in each of the eight states
         required: false
         default: '90'
   workflow_call:

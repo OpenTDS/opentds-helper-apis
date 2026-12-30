@@ -230,7 +230,9 @@ second copy in the same account, change `-StackName` **and** `-BucketPrefix`.
 
 ## 3b. Deploy from GitHub Actions: staging, then production
 
-> Set up staging first and run it with "Check only" before anything else.
+> This route is tested: it deploys this project's own staging and production, in
+> separate AWS accounts. In yours, set up staging first and run it with "Check only"
+> before anything else.
 
 GitHub Actions can run the whole release, with production reachable only through a
 green staging:
@@ -242,7 +244,7 @@ offline tests -> deploy staging -> regression + load test on staging, together
 
 Each step needs the one before it to pass. "Regression" is the full live suite in
 [`regression/`](../regression/README.md) with its recon gate, after the 52-test
-`test-deployment.ps1` smoke check. "Load test" is the ten-minute
+`test-deployment.ps1` smoke check. "Load test" is the twelve-minute
 [`loadtest/`](../loadtest/README.md), with 20 users unless the **repository** variable
 `LOADTEST_USERS` says otherwise. The "Deploy to AWS" workflow refuses a real production
 deploy, so in GitHub this pipeline is the only way there.
@@ -327,7 +329,20 @@ The nightly regression run tests the URL in the **repository** variable
   `-CheckOnly`. Untick it to deploy staging; a real deploy is followed by the smoke
   check, then the regression suite and the load test. Production can only be checked here.
 - **The release:** **Actions → Release → Run workflow**. To release on every push
-  to `main`, set the repository variable `RELEASE_ON_PUSH` to `true`.
+  to `main`, set the repository variable `RELEASE_ON_PUSH` to `true`. When the run shows
+  **Waiting**, open it, check its commit, then **Review deployments → production →
+  Approve and deploy**.
+
+Three things to know about releases:
+
+- **A run always deploys the commit it started from.** "Re-run jobs" on an old run, or a
+  late approval of one, puts that old code into production. For new code, start a new run.
+- **One release runs at a time.** A run left waiting for approval holds up the next one,
+  so cancel a run that you decide not to approve.
+- **A push shows a Release run marked "Skipped"** unless `RELEASE_ON_PUSH` is `true`. That
+  is normal, and re-running it skips again: use **Run workflow**.
+
+`https://api.<your-domain>/v1/health/get` says which version and commit is live.
 
 Prove it in this order: staging with "Check only", staging for real (check the
 regression job and its summary), then production with "Check only", then a full

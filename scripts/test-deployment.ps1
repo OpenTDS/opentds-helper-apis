@@ -247,7 +247,7 @@ Write-Host "Mail       *@$MailDomain"
 
 # ================================================================== discovery
 if (Test-Group 'discovery') {
-    $services = @('lists', 'names', 'lock', 'mail', 'sms', 'webhook', 'totp', 'jwt', 'qr', 'perf', 'voice')
+    $services = @('lists', 'names', 'lock', 'mail', 'sms', 'webhook', 'totp', 'jwt', 'idp', 'qr', 'perf', 'voice')
     Test-Step discovery 'index lists every service' {
         foreach ($s in $services) { Expect-True ($indexText.Contains("/v1/$s")) "service '$s' is missing from /v1" }
         Expect-True ($MailDomain -match '\.') 'mailDomain in /v1'

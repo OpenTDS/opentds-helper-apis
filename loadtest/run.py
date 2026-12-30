@@ -18,7 +18,7 @@ import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-STATES = ('names', 'totp', 'passkey', 'webhook', 'lock', 'qr', 'jwt')
+STATES = ('names', 'totp', 'passkey', 'webhook', 'lock', 'qr', 'jwt', 'idp')
 SCRIPTS = ('a_cycle', 'b_load', 'c_recon')
 
 

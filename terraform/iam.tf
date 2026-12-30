@@ -136,6 +136,14 @@ locals {
       },
     ]
 
+    idp = [
+      {
+        Effect   = "Allow"
+        Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query", "dynamodb:DeleteItem", "dynamodb:BatchWriteItem"]
+        Resource = [local.t.idp]
+      },
+    ]
+
     lock = [
       {
         Effect   = "Allow"

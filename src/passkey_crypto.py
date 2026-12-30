@@ -392,6 +392,15 @@ def rs256_sign(k, message):
     return _i2b(m2 + h * q, size)
 
 
+def rs256_verify(n, e, signature, message):
+    """n and e as big-endian bytes, as a JWK has them."""
+    n, e = _b2i(n), _b2i(e)
+    size = (n.bit_length() + 7) // 8
+    t = _SHA256_PREFIX + hashlib.sha256(message).digest()
+    em = b'\x00\x01' + b'\xff' * (size - len(t) - 3) + b'\x00' + t
+    return len(signature) == size and _i2b(pow(_b2i(signature), e, n), size) == em
+
+
 # ------------------------------------------------------------------ key objects
 ALGS = {'es256': -7, 'eddsa': -8, 'rs256': -257}
 ALG_NAMES = {v: k for k, v in ALGS.items()}

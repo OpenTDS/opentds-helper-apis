@@ -27,10 +27,13 @@ from cryptography.hazmat.primitives.asymmetric import ec
 
 from conftest import get_spec
 
-GENERATED = ['lists', 'jwt']          # services whose rules are generated; more are added as they are covered
+GENERATED = ['lists', 'jwt', 'idp']          # services whose rules are generated; more are added as they are covered
 
 SPEC = get_spec()
-OPS = SPEC.operations(GENERATED)
+# What an application calls follows OAuth and OpenID Connect instead of these rules (its errors,
+# its methods, its pages): test_idp.py covers it.
+OAUTH = {'idp/{id}/' + a for a in ('authorize', 'token', 'userinfo', 'introspect', 'revoke', 'logout')}
+OPS = [o for o in SPEC.operations(GENERATED) if o.action not in OAUTH]
 
 
 def sample(p, key):
@@ -101,6 +104,55 @@ def b64(data):
 
 
 JWT = None
+IDP = None
+
+
+class Idp:
+    """Real values for the idp parameters: one provider for all of these tests, because its RSA key
+    takes a second to make, and a new one only for idp/delete, which uses it up."""
+    CLAIMS = {'email': 'ann@example.com', 'name': 'Ann Test'}
+
+    def __init__(self, api):
+        self.api, self.refs, self.shared = api, [], None
+
+    def make(self):
+        p = self.api.ok('idp/create')
+        self.refs.append(p['ref'])
+        return p
+
+    def provider(self):
+        self.shared = self.shared or self.make()
+        return self.shared
+
+    def values(self, op):
+        names = {p['name'] for p in op.params}
+        out = {}
+        if names & {'ref', 'id'}:
+            p = self.make() if op.action == 'idp/delete' else self.provider()
+            out.update(ref=p['ref'], id=p['id'])
+        if op.action == 'idp/users/delete':         # it must be there to be deleted
+            self.api.ok('idp/users/save', {'ref': out['ref'], 'user': 'ann', 'password': 'pw'})
+        if op.action == 'idp/clients/delete':
+            self.api.ok('idp/clients/save', {'ref': out['ref'], 'client': 'crm'})
+        if op.action == 'idp/methods/delete':
+            self.api.ok('idp/methods/save', {'ref': out['ref'], 'method': 'mfa'})
+        return {n: v for n, v in out.items() if n in names}
+
+    def body(self, op):
+        return json.dumps(self.CLAIMS).encode(), {'Content-Type': 'application/json'}
+
+    def keep(self, r):
+        if r.status == 200 and r.headers.get('Content-Type', '').startswith('application/json') and 'ref' in r.json:
+            self.refs.append(r.json['ref'])
+
+
+@pytest.fixture(scope='module', autouse=True)
+def _idp(api):
+    global IDP
+    IDP = Idp(api)
+    yield
+    for ref in set(IDP.refs):
+        api.call('GET', 'idp/delete', {'ref': ref}, contract=False)
 
 
 @pytest.fixture(autouse=True)
@@ -114,11 +166,14 @@ def _jwt(api):
 
 def action(op):
     """The path to request: with a real id where the document has {id}."""
-    return op.action.replace('{id}', JWT.key()['id']) if '{id}' in op.action else op.action
+    if '{id}' not in op.action:
+        return op.action
+    return op.action.replace('{id}', (IDP.provider() if op.service == 'idp' else JWT.key())['id'])
 
 
 def params_for(op, key, only_required=False):
-    real = JWT.values(op) if op.service == 'jwt' else {}
+    maker = {'jwt': JWT, 'idp': IDP}.get(op.service)
+    real = maker.values(op) if maker else {}
     return {p['name']: real[p['name']] if p['name'] in real else sample(p, key)
             for p in op.params if p.get('required') or not only_required
             if p.get('required') or 'example' in p}
@@ -127,14 +182,15 @@ def params_for(op, key, only_required=False):
 def send(api, op, params, method=None, path=None, query=None, contract=True):
     method = method or op.method.upper()
     data = headers = None
-    if op.has_body and op.service == 'jwt':
-        data, headers = JWT.body(op)
+    maker = {'jwt': JWT, 'idp': IDP}.get(op.service)
+    if op.has_body and maker:
+        data, headers = maker.body(op)
     elif op.has_body:
         data, headers = b'a,b\n1,2\n', {'Content-Type': 'text/csv'}
     r = api.call(method, path or action(op), params, query=query, data=data, headers=headers,
                  contract=contract)
-    if op.service == 'jwt':
-        JWT.keep(r)
+    if maker:
+        maker.keep(r)
     return r
 
 
@@ -153,7 +209,7 @@ def test_example(api, newkey, op):
     r = send(api, op, params_for(op, k))
     assert r.status < 500, r.describe()
     assert r.headers.get('X-Build'), 'no X-Build header'
-    cache = 'max-age=300' if '{id}' in op.action else 'no-store'     # a jwt key's public addresses
+    cache = 'max-age=300' if '{id}' in op.action else 'no-store'     # the public addresses of jwt and idp
     assert cache in (r.headers.get('Cache-Control') or ''), r.headers.get('Cache-Control')
     assert r.headers.get('Access-Control-Allow-Origin') == '*'
     if has_key(op) and r.status == 200 and r.headers.get('Content-Type', '').startswith('application/json'):

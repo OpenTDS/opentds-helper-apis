@@ -9,10 +9,11 @@ from each other except that name. It is, in order:
     lt-gh<GITHUB_RUN_ID>-<RUN_ATTEMPT>      GitHub sets both on every runner
 
 Under it (lists/vars key = the namespace):
-    state   setup -> names -> totp -> passkey -> webhook -> lock -> qr -> jwt -> finish
+    state   setup -> names -> totp -> passkey -> webhook -> lock -> qr -> jwt -> idp -> finish
             (or: failed)
     load    running -> complete             written by b_load.py; tells c_recon.py to stop
-and lists key <namespace>_lists holds the ids of the 20 lists; <namespace>_jwt the signing keys.
+and lists key <namespace>_lists holds the ids of the 20 lists; <namespace>_jwt the signing keys;
+<namespace>_idp the identity provider's two clients.
 """
 import os
 import re
@@ -22,7 +23,7 @@ import urllib.parse
 import gevent
 import requests
 
-ACTIVE = ('names', 'totp', 'passkey', 'webhook', 'lock', 'qr', 'jwt')
+ACTIVE = ('names', 'totp', 'passkey', 'webhook', 'lock', 'qr', 'jwt', 'idp')
 SEQUENCE = ACTIVE + ('finish',)
 ENDED = ('finish', 'failed')
 
@@ -54,6 +55,8 @@ BASE = base_url()
 NS = namespace()
 REGISTRY = NS + '_lists'
 JWT_KEYS = NS + '_jwt'
+IDP_CLIENTS = NS + '_idp'
+IDP_METHODS = {'password': ['pwd'], 'mfa': ['pwd', 'otp', 'mfa']}      # sign-in methods, and their amr
 JWT_ALGS = ('RS256', 'ES256')       # one signing key each: the two that applications use most
 
 
@@ -122,6 +125,10 @@ def jwt_keys():
     return control('/lists/list', {'key': JWT_KEYS})['records']
 
 
+def idp_clients():
+    return control('/lists/list', {'key': IDP_CLIENTS})['records']
+
+
 class StateWatcher:
     """Follows the state variable for every user in this process, with one long poll."""
 
@@ -129,6 +136,7 @@ class StateWatcher:
         self.state = 'setup'
         self.lists = []
         self.keys = []
+        self.clients = []
         self.error = None
 
     def run(self):
@@ -146,6 +154,7 @@ class StateWatcher:
                     if not self.lists and value in ACTIVE:
                         self.lists = list_ids()          # before any user sees the state
                         self.keys = jwt_keys()
+                        self.clients = idp_clients()
                     print(f'state: {now} -> {value}', flush=True)
                     self.state = value
                     deadline = time.monotonic() + STATE_SECONDS + 60

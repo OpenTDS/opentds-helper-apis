@@ -2,8 +2,8 @@
  "openapi": "3.0.3",
  "info": {
   "title": "Test Helper API",
-  "version": "1.6.0",
-  "description": "Helper endpoints for end-to-end and load test automation: shared test-data lists, regional names, locks, an email catcher and sender with attachment search, a webhook catcher, TOTP codes, a passkey (WebAuthn) authenticator, signed JSON Web Tokens with their JWKS and OpenID Connect discovery, QR codes, performance statistics, reconciliation of submitted against processed records and spoken utterances for voice interfaces, plus build information and an end-to-end self-test of the deployment (health). Every response carries an X-Build header naming the deployment that produced it. Every action answers GET; parameter names are case-insensitive; no authentication (except the SMS capture app's device key). An LLM-oriented guide is at {BASE_URL}/llms.txt. Import this document into Postman (Import > Link) to generate a collection."
+  "version": "1.7.0",
+  "description": "Helper endpoints for end-to-end and load test automation: shared test-data lists, regional names, locks, an email catcher and sender with attachment search, a webhook catcher, TOTP codes, a passkey (WebAuthn) authenticator, signed JSON Web Tokens with their JWKS and OpenID Connect discovery, OpenID Connect identity providers with users and a sign-in page, QR codes, performance statistics, reconciliation of submitted against processed records and spoken utterances for voice interfaces, plus build information and an end-to-end self-test of the deployment (health). Every response carries an X-Build header naming the deployment that produced it. Every action answers GET; parameter names are case-insensitive; no authentication (except the SMS capture app's device key). An LLM-oriented guide is at {BASE_URL}/llms.txt. Import this document into Postman (Import > Link) to generate a collection."
  },
  "servers": [
   {
@@ -40,6 +40,10 @@
   {
    "name": "jwt",
    "description": "Signed JSON Web Tokens: save a private key or have one made, sign claims with it, and publish the public key (JWKS and OpenID Connect discovery) so the application under test accepts them, with negative tests."
+  },
+  {
+   "name": "idp",
+   "description": "An OpenID Connect identity provider for tests: make one, add users and clients, and federate an application with it. It has a sign-in page, signed tokens, userinfo, refresh, introspection, revocation and logout."
   },
   {
    "name": "webhook",
@@ -11693,6 +11697,2750 @@
            }
           }
          }
+        }
+       }
+      }
+     },
+     "404": {
+      "$ref": "#/components/responses/Error"
+     },
+     "default": {
+      "$ref": "#/components/responses/Error"
+     }
+    }
+   }
+  },
+  "/idp": {
+   "get": {
+    "tags": [
+     "idp"
+    ],
+    "operationId": "idpIndex",
+    "summary": "Actions of idp",
+    "description": "The service description and its action names.",
+    "responses": {
+     "200": {
+      "description": "Service index",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ServiceIndex"
+        }
+       }
+      }
+     },
+     "default": {
+      "$ref": "#/components/responses/Error"
+     }
+    }
+   }
+  },
+  "/idp/create": {
+   "get": {
+    "tags": [
+     "idp"
+    ],
+    "operationId": "idpCreate",
+    "summary": "Make an identity provider",
+    "description": "A provider with its own signing key (RS256) and issuer. Give the application the issuer, or the separate addresses. Store ref: it is shown only now, and is what adds users and clients.",
+    "parameters": [
+     {
+      "name": "life",
+      "in": "query",
+      "required": false,
+      "description": "Seconds its access and ID tokens last. From 60 to this deployment's maximum (maxLifeSeconds at GET /v1/idp).",
+      "schema": {
+       "type": "integer",
+       "default": 3600,
+       "minimum": 60
+      },
+      "example": 3600
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "ref",
+          "id",
+          "issuer",
+          "kid",
+          "lifeSeconds",
+          "createdTime",
+          "openidConfigurationUrl",
+          "authorizeUrl",
+          "tokenUrl",
+          "userinfoUrl",
+          "jwksUrl",
+          "introspectUrl",
+          "revokeUrl",
+          "logoutUrl",
+          "comment"
+         ],
+         "properties": {
+          "ref": {
+           "type": "string",
+           "description": "Secret: whoever has it can add users who can sign in."
+          },
+          "id": {
+           "type": "string",
+           "description": "The public id, in the issuer. It cannot change anything."
+          },
+          "issuer": {
+           "type": "string",
+           "description": "What to configure in the application as the issuer."
+          },
+          "kid": {
+           "type": "string"
+          },
+          "lifeSeconds": {
+           "type": "integer",
+           "description": "How long its access and ID tokens last."
+          },
+          "createdTime": {
+           "type": "integer"
+          },
+          "openidConfigurationUrl": {
+           "type": "string",
+           "description": "Discovery document: many applications need only this, or the issuer."
+          },
+          "authorizeUrl": {
+           "type": "string",
+           "description": "Sign-in page."
+          },
+          "tokenUrl": {
+           "type": "string"
+          },
+          "userinfoUrl": {
+           "type": "string"
+          },
+          "jwksUrl": {
+           "type": "string"
+          },
+          "introspectUrl": {
+           "type": "string"
+          },
+          "revokeUrl": {
+           "type": "string"
+          },
+          "logoutUrl": {
+           "type": "string"
+          },
+          "comment": {
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/Error"
+     },
+     "default": {
+      "$ref": "#/components/responses/Error"
+     }
+    }
+   }
+  },
+  "/idp/get": {
+   "get": {
+    "tags": [
+     "idp"
+    ],
+    "operationId": "idpGet",
+    "summary": "The addresses of a provider",
+    "description": "By id or ref. Never the ref or the private key.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "query",
+      "required": false,
+      "description": "The provider's public id.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "7c1e0b9a4d2f8e635a10"
+     },
+     {
+      "name": "ref",
+      "in": "query",
+      "required": false,
+      "description": "The secret reference idp/create returned.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "i3f1c9a5d7e2b4860c1f3a5d7e9b2c4d6f8a0b1c2"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "id",
+          "issuer",
+          "kid",
+          "lifeSeconds",
+          "createdTime",
+          "openidConfigurationUrl",
+          "authorizeUrl",
+          "tokenUrl",
+          "userinfoUrl",
+          "jwksUrl",
+          "introspectUrl",
+          "revokeUrl",
+          "logoutUrl"
+         ],
+         "properties": {
+          "id": {
+           "type": "string",
+           "description": "The public id, in the issuer. It cannot change anything."
+          },
+          "issuer": {
+           "type": "string",
+           "description": "What to configure in the application as the issuer."
+          },
+          "kid": {
+           "type": "string"
+          },
+          "lifeSeconds": {
+           "type": "integer",
+           "description": "How long its access and ID tokens last."
+          },
+          "createdTime": {
+           "type": "integer"
+          },
+          "openidConfigurationUrl": {
+           "type": "string",
+           "description": "Discovery document: many applications need only this, or the issuer."
+          },
+          "authorizeUrl": {
+           "type": "string",
+           "description": "Sign-in page."
+          },
+          "tokenUrl": {
+           "type": "string"
+          },
+          "userinfoUrl": {
+           "type": "string"
+          },
+          "jwksUrl": {
+           "type": "string"
+          },
+          "introspectUrl": {
+           "type": "string"
+          },
+          "revokeUrl": {
+           "type": "string"
+          },
+          "logoutUrl": {
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/Error"
+     },
+     "404": {
+      "$ref": "#/components/responses/Error"
+     },
+     "default": {
+      "$ref": "#/components/responses/Error"
+     }
+    }
+   }
+  },
+  "/idp/delete": {
+   "get": {
+    "tags": [
+     "idp"
+    ],
+    "operationId": "idpDelete",
+    "summary": "Delete a provider and everything in it",
+    "description": "more: true means that many users are left: call it again.",
+    "parameters": [
+     {
+      "name": "ref",
+      "in": "query",
+      "required": true,
+      "description": "The secret reference idp/create returned.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "i3f1c9a5d7e2b4860c1f3a5d7e9b2c4d6f8a0b1c2"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "id",
+          "deleted",
+          "more"
+         ],
+         "properties": {
+          "id": {
+           "type": "string"
+          },
+          "deleted": {
+           "type": "boolean"
+          },
+          "more": {
+           "type": "boolean"
+          },
+          "itemsDeleted": {
+           "type": "integer",
+           "description": "Users and clients deleted."
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/Error"
+     },
+     "404": {
+      "$ref": "#/components/responses/Error"
+     },
+     "default": {
+      "$ref": "#/components/responses/Error"
+     }
+    }
+   }
+  },
+  "/idp/users/save": {
+   "get": {
+    "tags": [
+     "idp"
+    ],
+    "operationId": "idpUsersSave",
+    "summary": "Add or change a user",
+    "description": "Claims go into the ID token and userinfo as they are (at most 8 KB). iss, sub, aud, times and the like are set by the provider. Use made-up users and passwords only.",
+    "parameters": [
+     {
+      "name": "ref",
+      "in": "query",
+      "required": true,
+      "description": "The secret reference idp/create returned.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "i3f1c9a5d7e2b4860c1f3a5d7e9b2c4d6f8a0b1c2"
+     },
+     {
+      "name": "user",
+      "in": "query",
+      "required": true,
+      "description": "The user name. As a key: 1-128 letters, digits and . _ - : @ + =.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "ann"
+     },
+     {
+      "name": "password",
+      "in": "query",
+      "required": false,
+      "description": "What the user signs in with. Left out: made up for a new user, unchanged for an existing one.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "made-up-1"
+     },
+     {
+      "name": "sub",
+      "in": "query",
+      "required": false,
+      "description": "The subject. Default: a new UUID. Set it to use the same user in several environments. It cannot be changed.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "method",
+      "in": "query",
+      "required": false,
+      "description": "The user's own sign-in method (idp/methods/save), used at every sign-in that does not choose another. none takes it away.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "claims64",
+      "in": "query",
+      "required": false,
+      "description": "The claims, as a JSON object in base64. Leave out to keep an existing user's.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "eyJlbWFpbCI6ImFubkBleGFtcGxlLmNvbSIsIm5hbWUiOiJBbm4gVGVzdCJ9"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "id",
+          "user",
+          "sub",
+          "claims",
+          "createdTime",
+          "created",
+          "password",
+          "method"
+         ],
+         "properties": {
+          "id": {
+           "type": "string"
+          },
+          "user": {
+           "type": "string"
+          },
+          "sub": {
+           "type": "string",
+           "description": "The subject: how an application knows the user."
+          },
+          "claims": {
+           "type": "object",
+           "description": "In the ID token and userinfo.",
+           "additionalProperties": true
+          },
+          "createdTime": {
+           "type": "integer"
+          },
+          "created": {
+           "type": "boolean",
+           "description": "false: the user existed and was changed."
+          },
+          "password": {
+           "type": "string",
+           "description": "The password, if this call set one.",
+           "nullable": true
+          },
+          "method": {
+           "type": "string",
+           "nullable": true
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/Error"
+     },
+     "404": {
+      "$ref": "#/components/responses/Error"
+     },
+     "409": {
+      "$ref": "#/components/responses/Error"
+     },
+     "default": {
+      "$ref": "#/components/responses/Error"
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "idp"
+    ],
+    "operationId": "idpUsersSavePost",
+    "summary": "Add or change a user, claims in the body",
+    "description": "As the GET, with the claims as the JSON body.",
+    "parameters": [
+     {
+      "name": "ref",
+      "in": "query",
+      "required": true,
+      "description": "The secret reference idp/create returned.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "i3f1c9a5d7e2b4860c1f3a5d7e9b2c4d6f8a0b1c2"
+     },
+     {
+      "name": "user",
+      "in": "query",
+      "required": true,
+      "description": "The user name. As a key: 1-128 letters, digits and . _ - : @ + =.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "ann"
+     },
+     {
+      "name": "password",
+      "in": "query",
+      "required": false,
+      "description": "What the user signs in with. Left out: made up for a new user, unchanged for an existing one.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "made-up-1"
+     },
+     {
+      "name": "sub",
+      "in": "query",
+      "required": false,
+      "description": "The subject. Default: a new UUID. Set it to use the same user in several environments. It cannot be changed.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "method",
+      "in": "query",
+      "required": false,
+      "description": "The user's own sign-in method (idp/methods/save), used at every sign-in that does not choose another. none takes it away.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "id",
+          "user",
+          "sub",
+          "claims",
+          "createdTime",
+          "created",
+          "password",
+          "method"
+         ],
+         "properties": {
+          "id": {
+           "type": "string"
+          },
+          "user": {
+           "type": "string"
+          },
+          "sub": {
+           "type": "string",
+           "description": "The subject: how an application knows the user."
+          },
+          "claims": {
+           "type": "object",
+           "description": "In the ID token and userinfo.",
+           "additionalProperties": true
+          },
+          "createdTime": {
+           "type": "integer"
+          },
+          "created": {
+           "type": "boolean",
+           "description": "false: the user existed and was changed."
+          },
+          "password": {
+           "type": "string",
+           "description": "The password, if this call set one.",
+           "nullable": true
+          },
+          "method": {
+           "type": "string",
+           "nullable": true
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/Error"
+     },
+     "404": {
+      "$ref": "#/components/responses/Error"
+     },
+     "409": {
+      "$ref": "#/components/responses/Error"
+     },
+     "default": {
+      "$ref": "#/components/responses/Error"
+     }
+    },
+    "requestBody": {
+     "required": false,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "additionalProperties": true,
+        "example": {
+         "email": "ann@example.com",
+         "email_verified": true,
+         "name": "Ann Test",
+         "given_name": "Ann",
+         "family_name": "Test"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/idp/users/list": {
+   "get": {
+    "tags": [
+     "idp"
+    ],
+    "operationId": "idpUsersList",
+    "summary": "The users of a provider",
+    "description": "Never their passwords.",
+    "parameters": [
+     {
+      "name": "ref",
+      "in": "query",
+      "required": true,
+      "description": "The secret reference idp/create returned.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "i3f1c9a5d7e2b4860c1f3a5d7e9b2c4d6f8a0b1c2"
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "description": "At most this many (1-1000).",
+      "schema": {
+       "type": "integer",
+       "default": 100,
+       "minimum": 1,
+       "maximum": 1000
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "id",
+          "count",
+          "more",
+          "users"
+         ],
+         "properties": {
+          "id": {
+           "type": "string"
+          },
+          "count": {
+           "type": "integer"
+          },
+          "more": {
+           "type": "boolean"
+          },
+          "users": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "required": [
+             "user",
+             "sub",
+             "claims",
+             "createdTime",
+             "method"
+            ],
+            "properties": {
+             "user": {
+              "type": "string"
+             },
+             "sub": {
+              "type": "string",
+              "description": "The subject: how an application knows the user."
+             },
+             "claims": {
+              "type": "object",
+              "description": "In the ID token and userinfo.",
+              "additionalProperties": true
+             },
+             "createdTime": {
+              "type": "integer"
+             },
+             "method": {
+              "type": "string",
+              "nullable": true
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/Error"
+     },
+     "404": {
+      "$ref": "#/components/responses/Error"
+     },
+     "default": {
+      "$ref": "#/components/responses/Error"
+     }
+    }
+   }
+  },
+  "/idp/users/delete": {
+   "get": {
+    "tags": [
+     "idp"
+    ],
+    "operationId": "idpUsersDelete",
+    "summary": "Delete a user",
+    "description": "Refresh tokens and userinfo stop working for the user at once.",
+    "parameters": [
+     {
+      "name": "ref",
+      "in": "query",
+      "required": true,
+      "description": "The secret reference idp/create returned.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "i3f1c9a5d7e2b4860c1f3a5d7e9b2c4d6f8a0b1c2"
+     },
+     {
+      "name": "user",
+      "in": "query",
+      "required": true,
+      "description": "The user name.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "ann"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "id",
+          "user",
+          "deleted"
+         ],
+         "properties": {
+          "id": {
+           "type": "string"
+          },
+          "user": {
+           "type": "string"
+          },
+          "deleted": {
+           "type": "boolean"
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/Error"
+     },
+     "404": {
+      "$ref": "#/components/responses/Error"
+     },
+     "default": {
+      "$ref": "#/components/responses/Error"
+     }
+    }
+   }
+  },
+  "/idp/clients/save": {
+   "get": {
+    "tags": [
+     "idp"
+    ],
+    "operationId": "idpClientsSave",
+    "summary": "Register or change an application",
+    "description": "A client is an application that signs users in here. The secret is shown when it is made. Saving again changes only what is given.",
+    "parameters": [
+     {
+      "name": "ref",
+      "in": "query",
+      "required": true,
+      "description": "The secret reference idp/create returned.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "i3f1c9a5d7e2b4860c1f3a5d7e9b2c4d6f8a0b1c2"
+     },
+     {
+      "name": "client",
+      "in": "query",
+      "required": false,
+      "description": "The client_id. Left out: made up.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "crm"
+     },
+     {
+      "name": "redirect",
+      "in": "query",
+      "required": false,
+      "description": "Where a sign-in may return: up to 10 exact addresses, separated by spaces. https, http for localhost, or a mobile application's scheme with a dot in it.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "https://app.example.com/callback"
+     },
+     {
+      "name": "logout",
+      "in": "query",
+      "required": false,
+      "description": "Where a logout may return, in the same form.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "public",
+      "in": "query",
+      "required": false,
+      "description": "true for an application that cannot keep a secret (a browser or mobile application). It must use PKCE.",
+      "schema": {
+       "type": "boolean",
+       "default": false
+      }
+     },
+     {
+      "name": "newsecret",
+      "in": "query",
+      "required": false,
+      "description": "true to replace the secret of an existing client.",
+      "schema": {
+       "type": "boolean",
+       "default": false
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "id",
+          "issuer",
+          "client",
+          "public",
+          "redirects",
+          "logouts",
+          "createdTime",
+          "created",
+          "secret",
+          "comment"
+         ],
+         "properties": {
+          "id": {
+           "type": "string"
+          },
+          "issuer": {
+           "type": "string"
+          },
+          "client": {
+           "type": "string",
+           "description": "The client_id."
+          },
+          "public": {
+           "type": "boolean",
+           "description": "No secret; must use PKCE."
+          },
+          "redirects": {
+           "type": "array",
+           "items": {
+            "type": "string"
+           }
+          },
+          "logouts": {
+           "type": "array",
+           "items": {
+            "type": "string"
+           }
+          },
+          "createdTime": {
+           "type": "integer"
+          },
+          "created": {
+           "type": "boolean"
+          },
+          "secret": {
+           "type": "string",
+           "description": "The client_secret, when this call made one.",
+           "nullable": true
+          },
+          "comment": {
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/Error"
+     },
+     "404": {
+      "$ref": "#/components/responses/Error"
+     },
+     "409": {
+      "$ref": "#/components/responses/Error"
+     },
+     "default": {
+      "$ref": "#/components/responses/Error"
+     }
+    }
+   }
+  },
+  "/idp/clients/list": {
+   "get": {
+    "tags": [
+     "idp"
+    ],
+    "operationId": "idpClientsList",
+    "summary": "The clients of a provider",
+    "description": "Never their secrets.",
+    "parameters": [
+     {
+      "name": "ref",
+      "in": "query",
+      "required": true,
+      "description": "The secret reference idp/create returned.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "i3f1c9a5d7e2b4860c1f3a5d7e9b2c4d6f8a0b1c2"
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "description": "At most this many (1-1000).",
+      "schema": {
+       "type": "integer",
+       "default": 100,
+       "minimum": 1,
+       "maximum": 1000
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "id",
+          "count",
+          "more",
+          "clients"
+         ],
+         "properties": {
+          "id": {
+           "type": "string"
+          },
+          "count": {
+           "type": "integer"
+          },
+          "more": {
+           "type": "boolean"
+          },
+          "clients": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "required": [
+             "client",
+             "public",
+             "redirects",
+             "logouts",
+             "createdTime"
+            ],
+            "properties": {
+             "client": {
+              "type": "string",
+              "description": "The client_id."
+             },
+             "public": {
+              "type": "boolean",
+              "description": "No secret; must use PKCE."
+             },
+             "redirects": {
+              "type": "array",
+              "items": {
+               "type": "string"
+              }
+             },
+             "logouts": {
+              "type": "array",
+              "items": {
+               "type": "string"
+              }
+             },
+             "createdTime": {
+              "type": "integer"
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/Error"
+     },
+     "404": {
+      "$ref": "#/components/responses/Error"
+     },
+     "default": {
+      "$ref": "#/components/responses/Error"
+     }
+    }
+   }
+  },
+  "/idp/clients/delete": {
+   "get": {
+    "tags": [
+     "idp"
+    ],
+    "operationId": "idpClientsDelete",
+    "summary": "Delete a client",
+    "description": "",
+    "parameters": [
+     {
+      "name": "ref",
+      "in": "query",
+      "required": true,
+      "description": "The secret reference idp/create returned.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "i3f1c9a5d7e2b4860c1f3a5d7e9b2c4d6f8a0b1c2"
+     },
+     {
+      "name": "client",
+      "in": "query",
+      "required": true,
+      "description": "The client_id.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "crm"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "id",
+          "client",
+          "deleted"
+         ],
+         "properties": {
+          "id": {
+           "type": "string"
+          },
+          "client": {
+           "type": "string"
+          },
+          "deleted": {
+           "type": "boolean"
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/Error"
+     },
+     "404": {
+      "$ref": "#/components/responses/Error"
+     },
+     "default": {
+      "$ref": "#/components/responses/Error"
+     }
+    }
+   }
+  },
+  "/idp/methods/save": {
+   "get": {
+    "tags": [
+     "idp"
+    ],
+    "operationId": "idpMethodsSave",
+    "summary": "Add or change a sign-in method",
+    "description": "What the provider says about how a user signed in: amr, acr and auth_time, or a refusal. The user is asked for nothing more than the password. Give it to a user as their own (idp/users/save), or choose it at a sign-in (the list on the sign-in page, or the form field method). It is replaced as a whole.",
+    "parameters": [
+     {
+      "name": "ref",
+      "in": "query",
+      "required": true,
+      "description": "The secret reference idp/create returned.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "i3f1c9a5d7e2b4860c1f3a5d7e9b2c4d6f8a0b1c2"
+     },
+     {
+      "name": "method",
+      "in": "query",
+      "required": true,
+      "description": "Its name. As a key; not none.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "mfa"
+     },
+     {
+      "name": "amr",
+      "in": "query",
+      "required": false,
+      "description": "Authentication methods, separated by spaces. Any values; RFC 8176 has a list. Left out: no amr claim.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "pwd otp mfa"
+     },
+     {
+      "name": "acr",
+      "in": "query",
+      "required": false,
+      "description": "The level (authentication context class). Used when the application asks for it in acr_values. Left out: no acr claim.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "urn:example:loa:2"
+     },
+     {
+      "name": "age",
+      "in": "query",
+      "required": false,
+      "description": "Seconds ago that the user signed in, for auth_time: to test max_age.",
+      "schema": {
+       "type": "integer",
+       "default": 0,
+       "minimum": 0,
+       "maximum": 31536000
+      }
+     },
+     {
+      "name": "error",
+      "in": "query",
+      "required": false,
+      "description": "Refuse the sign-in with this OAuth error instead, e.g. access_denied or unmet_authentication_requirements. Not with amr, acr or age.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "id",
+          "method",
+          "amr",
+          "acr",
+          "age",
+          "error",
+          "createdTime",
+          "created"
+         ],
+         "properties": {
+          "id": {
+           "type": "string"
+          },
+          "method": {
+           "type": "string",
+           "description": "Its name."
+          },
+          "amr": {
+           "type": "array",
+           "items": {
+            "type": "string"
+           },
+           "nullable": true
+          },
+          "acr": {
+           "type": "string",
+           "nullable": true
+          },
+          "age": {
+           "type": "integer",
+           "description": "How many seconds before the sign-in auth_time says it was."
+          },
+          "error": {
+           "type": "string",
+           "nullable": true
+          },
+          "createdTime": {
+           "type": "integer"
+          },
+          "created": {
+           "type": "boolean"
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/Error"
+     },
+     "404": {
+      "$ref": "#/components/responses/Error"
+     },
+     "409": {
+      "$ref": "#/components/responses/Error"
+     },
+     "default": {
+      "$ref": "#/components/responses/Error"
+     }
+    }
+   }
+  },
+  "/idp/methods/list": {
+   "get": {
+    "tags": [
+     "idp"
+    ],
+    "operationId": "idpMethodsList",
+    "summary": "The sign-in methods of a provider",
+    "description": "",
+    "parameters": [
+     {
+      "name": "ref",
+      "in": "query",
+      "required": true,
+      "description": "The secret reference idp/create returned.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "i3f1c9a5d7e2b4860c1f3a5d7e9b2c4d6f8a0b1c2"
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "description": "At most this many (1-1000).",
+      "schema": {
+       "type": "integer",
+       "default": 100,
+       "minimum": 1,
+       "maximum": 1000
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "id",
+          "count",
+          "more",
+          "methods"
+         ],
+         "properties": {
+          "id": {
+           "type": "string"
+          },
+          "count": {
+           "type": "integer"
+          },
+          "more": {
+           "type": "boolean"
+          },
+          "methods": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "required": [
+             "method",
+             "amr",
+             "acr",
+             "age",
+             "error",
+             "createdTime"
+            ],
+            "properties": {
+             "method": {
+              "type": "string",
+              "description": "Its name."
+             },
+             "amr": {
+              "type": "array",
+              "items": {
+               "type": "string"
+              },
+              "nullable": true
+             },
+             "acr": {
+              "type": "string",
+              "nullable": true
+             },
+             "age": {
+              "type": "integer",
+              "description": "How many seconds before the sign-in auth_time says it was."
+             },
+             "error": {
+              "type": "string",
+              "nullable": true
+             },
+             "createdTime": {
+              "type": "integer"
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/Error"
+     },
+     "404": {
+      "$ref": "#/components/responses/Error"
+     },
+     "default": {
+      "$ref": "#/components/responses/Error"
+     }
+    }
+   }
+  },
+  "/idp/methods/delete": {
+   "get": {
+    "tags": [
+     "idp"
+    ],
+    "operationId": "idpMethodsDelete",
+    "summary": "Delete a sign-in method",
+    "description": "A user whose own method it was cannot sign in until given another, or none.",
+    "parameters": [
+     {
+      "name": "ref",
+      "in": "query",
+      "required": true,
+      "description": "The secret reference idp/create returned.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "i3f1c9a5d7e2b4860c1f3a5d7e9b2c4d6f8a0b1c2"
+     },
+     {
+      "name": "method",
+      "in": "query",
+      "required": true,
+      "description": "Its name.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "mfa"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "id",
+          "method",
+          "deleted"
+         ],
+         "properties": {
+          "id": {
+           "type": "string"
+          },
+          "method": {
+           "type": "string"
+          },
+          "deleted": {
+           "type": "boolean"
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/Error"
+     },
+     "404": {
+      "$ref": "#/components/responses/Error"
+     },
+     "default": {
+      "$ref": "#/components/responses/Error"
+     }
+    }
+   }
+  },
+  "/idp/{id}/.well-known/openid-configuration": {
+   "get": {
+    "tags": [
+     "idp"
+    ],
+    "operationId": "idpOpenidConfiguration",
+    "summary": "OpenID Connect discovery document",
+    "description": "What an application reads when it is configured with only the issuer. May be cached for 5 minutes.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The provider's public id.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "7c1e0b9a4d2f8e635a10"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "issuer",
+          "authorization_endpoint",
+          "token_endpoint",
+          "userinfo_endpoint",
+          "jwks_uri",
+          "introspection_endpoint",
+          "revocation_endpoint",
+          "end_session_endpoint"
+         ],
+         "properties": {
+          "issuer": {
+           "type": "string"
+          },
+          "authorization_endpoint": {
+           "type": "string"
+          },
+          "token_endpoint": {
+           "type": "string"
+          },
+          "userinfo_endpoint": {
+           "type": "string"
+          },
+          "jwks_uri": {
+           "type": "string"
+          },
+          "introspection_endpoint": {
+           "type": "string"
+          },
+          "revocation_endpoint": {
+           "type": "string"
+          },
+          "end_session_endpoint": {
+           "type": "string"
+          }
+         },
+         "additionalProperties": true
+        }
+       }
+      }
+     },
+     "404": {
+      "$ref": "#/components/responses/Error"
+     },
+     "default": {
+      "$ref": "#/components/responses/Error"
+     }
+    }
+   }
+  },
+  "/idp/{id}/jwks.json": {
+   "get": {
+    "tags": [
+     "idp"
+    ],
+    "operationId": "idpJwks",
+    "summary": "The public key set (JWKS)",
+    "description": "May be cached for 5 minutes.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The provider's public id.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "7c1e0b9a4d2f8e635a10"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "keys"
+         ],
+         "properties": {
+          "keys": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "required": [
+             "kty",
+             "n",
+             "e",
+             "kid",
+             "use",
+             "alg"
+            ],
+            "properties": {
+             "kty": {
+              "type": "string"
+             },
+             "n": {
+              "type": "string"
+             },
+             "e": {
+              "type": "string"
+             },
+             "kid": {
+              "type": "string"
+             },
+             "use": {
+              "type": "string"
+             },
+             "alg": {
+              "type": "string"
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "404": {
+      "$ref": "#/components/responses/Error"
+     },
+     "default": {
+      "$ref": "#/components/responses/Error"
+     }
+    }
+   }
+  },
+  "/idp/{id}/authorize": {
+   "get": {
+    "tags": [
+     "idp"
+    ],
+    "operationId": "idpAuthorize",
+    "summary": "The sign-in page",
+    "description": "The application sends the browser here. A test without a browser POSTs the same parameters with username and password, and reads the Location of the 302. A wrong password shows the page again (401). Errors are shown as a page with a link back, not redirected.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The provider's public id.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "7c1e0b9a4d2f8e635a10"
+     },
+     {
+      "name": "client_id",
+      "in": "query",
+      "required": false,
+      "description": "",
+      "schema": {
+       "type": "string"
+      },
+      "example": "crm"
+     },
+     {
+      "name": "redirect_uri",
+      "in": "query",
+      "required": false,
+      "description": "Exactly as registered.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "https://app.example.com/callback"
+     },
+     {
+      "name": "response_type",
+      "in": "query",
+      "required": false,
+      "description": "code, token, id_token, or a combination of them.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "code"
+     },
+     {
+      "name": "scope",
+      "in": "query",
+      "required": false,
+      "description": "With openid, an ID token is issued. Default openid.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "openid"
+     },
+     {
+      "name": "state",
+      "in": "query",
+      "required": false,
+      "description": "Returned as sent.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "nonce",
+      "in": "query",
+      "required": false,
+      "description": "Put in the ID token.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "code_challenge",
+      "in": "query",
+      "required": false,
+      "description": "PKCE. Required of a public client.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "code_challenge_method",
+      "in": "query",
+      "required": false,
+      "description": "S256 or plain (default).",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "response_mode",
+      "in": "query",
+      "required": false,
+      "description": "query, fragment or form_post. Default query for code, else fragment. Tokens cannot go in the query.",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "query",
+        "fragment",
+        "form_post"
+       ]
+      }
+     },
+     {
+      "name": "acr_values",
+      "in": "query",
+      "required": false,
+      "description": "Levels the application would like, best first: met with a sign-in method that has one of them, unless the user has a method of their own.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "login_hint",
+      "in": "query",
+      "required": false,
+      "description": "Fills in the user name.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "prompt",
+      "in": "query",
+      "required": false,
+      "description": "none always answers login_required: there is no sign-in session.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "A page",
+      "content": {
+       "text/html": {
+        "schema": {
+         "type": "string"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "A page",
+      "content": {
+       "text/html": {
+        "schema": {
+         "type": "string"
+        }
+       }
+      }
+     },
+     "404": {
+      "$ref": "#/components/responses/Error"
+     },
+     "default": {
+      "$ref": "#/components/responses/Error"
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "idp"
+    ],
+    "operationId": "idpAuthorizePost",
+    "summary": "Sign in",
+    "description": "The application sends the browser here. A test without a browser POSTs the same parameters with username and password, and reads the Location of the 302. A wrong password shows the page again (401). Errors are shown as a page with a link back, not redirected.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The provider's public id.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "7c1e0b9a4d2f8e635a10"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "A page; for form_post, the one that posts the answer to the application",
+      "content": {
+       "text/html": {
+        "schema": {
+         "type": "string"
+        }
+       }
+      }
+     },
+     "302": {
+      "description": "To redirect_uri, with a code or tokens."
+     },
+     "400": {
+      "description": "A page",
+      "content": {
+       "text/html": {
+        "schema": {
+         "type": "string"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "A page",
+      "content": {
+       "text/html": {
+        "schema": {
+         "type": "string"
+        }
+       }
+      }
+     },
+     "404": {
+      "$ref": "#/components/responses/Error"
+     },
+     "default": {
+      "$ref": "#/components/responses/Error"
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/x-www-form-urlencoded": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "client_id",
+         "redirect_uri",
+         "response_type"
+        ],
+        "properties": {
+         "client_id": {
+          "type": "string"
+         },
+         "redirect_uri": {
+          "type": "string",
+          "description": "Exactly as registered."
+         },
+         "response_type": {
+          "type": "string",
+          "description": "code, token, id_token or \"id_token token\"."
+         },
+         "scope": {
+          "type": "string",
+          "description": "With openid, an ID token is issued. Default openid."
+         },
+         "state": {
+          "type": "string",
+          "description": "Returned as sent."
+         },
+         "nonce": {
+          "type": "string",
+          "description": "Put in the ID token."
+         },
+         "code_challenge": {
+          "type": "string",
+          "description": "PKCE. Required of a public client."
+         },
+         "code_challenge_method": {
+          "type": "string",
+          "description": "S256 or plain (default)."
+         },
+         "username": {
+          "type": "string"
+         },
+         "password": {
+          "type": "string"
+         },
+         "response_mode": {
+          "type": "string",
+          "description": "query, fragment or form_post."
+         },
+         "acr_values": {
+          "type": "string",
+          "description": "Levels the application would like."
+         },
+         "method": {
+          "type": "string",
+          "description": "How to say this sign-in was made: a sign-in method, or none."
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/idp/{id}/token": {
+   "post": {
+    "tags": [
+     "idp"
+    ],
+    "operationId": "idpToken",
+    "summary": "Exchange a code, or sign in without a browser",
+    "description": "grant_type authorization_code, refresh_token, password or client_credentials. A code works once, for 60 seconds. Errors are in the form of RFC 6749: error (a code) and error_description. ",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The provider's public id.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "7c1e0b9a4d2f8e635a10"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "access_token",
+          "token_type",
+          "expires_in",
+          "scope"
+         ],
+         "properties": {
+          "access_token": {
+           "type": "string",
+           "description": "A JWT."
+          },
+          "token_type": {
+           "type": "string"
+          },
+          "expires_in": {
+           "type": "integer"
+          },
+          "scope": {
+           "type": "string"
+          },
+          "refresh_token": {
+           "type": "string",
+           "description": "Works once, within 24 hours; each use returns a new one."
+          },
+          "id_token": {
+           "type": "string",
+           "description": "When the scope has openid."
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "An OAuth error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "error"
+         ],
+         "properties": {
+          "error": {
+           "type": "string",
+           "description": "An OAuth error code."
+          },
+          "error_description": {
+           "type": "string"
+          },
+          "status": {
+           "type": "integer"
+          }
+         },
+         "additionalProperties": true
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "An OAuth error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "error"
+         ],
+         "properties": {
+          "error": {
+           "type": "string",
+           "description": "An OAuth error code."
+          },
+          "error_description": {
+           "type": "string"
+          },
+          "status": {
+           "type": "integer"
+          }
+         },
+         "additionalProperties": true
+        }
+       }
+      }
+     },
+     "405": {
+      "description": "An OAuth error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "error"
+         ],
+         "properties": {
+          "error": {
+           "type": "string",
+           "description": "An OAuth error code."
+          },
+          "error_description": {
+           "type": "string"
+          },
+          "status": {
+           "type": "integer"
+          }
+         },
+         "additionalProperties": true
+        }
+       }
+      }
+     },
+     "404": {
+      "$ref": "#/components/responses/Error"
+     },
+     "default": {
+      "$ref": "#/components/responses/Error"
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/x-www-form-urlencoded": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "grant_type"
+        ],
+        "properties": {
+         "grant_type": {
+          "type": "string"
+         },
+         "client_id": {
+          "type": "string"
+         },
+         "client_secret": {
+          "type": "string",
+          "description": "Or send both as Authorization: Basic."
+         },
+         "code": {
+          "type": "string"
+         },
+         "redirect_uri": {
+          "type": "string"
+         },
+         "code_verifier": {
+          "type": "string",
+          "description": "PKCE."
+         },
+         "refresh_token": {
+          "type": "string"
+         },
+         "username": {
+          "type": "string"
+         },
+         "password": {
+          "type": "string"
+         },
+         "scope": {
+          "type": "string"
+         },
+         "method": {
+          "type": "string",
+          "description": "For the password grant: a sign-in method, or none."
+         },
+         "acr_values": {
+          "type": "string",
+          "description": "For the password grant, as at authorize."
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/idp/{id}/userinfo": {
+   "get": {
+    "tags": [
+     "idp"
+    ],
+    "operationId": "idpUserinfo",
+    "summary": "The claims of the signed-in user",
+    "description": "With Authorization: Bearer and the access token. Errors are in the form of RFC 6749: error (a code) and error_description. ",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The provider's public id.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "7c1e0b9a4d2f8e635a10"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "sub"
+         ],
+         "properties": {
+          "sub": {
+           "type": "string"
+          }
+         },
+         "additionalProperties": true
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "An OAuth error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "error"
+         ],
+         "properties": {
+          "error": {
+           "type": "string",
+           "description": "An OAuth error code."
+          },
+          "error_description": {
+           "type": "string"
+          },
+          "status": {
+           "type": "integer"
+          }
+         },
+         "additionalProperties": true
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "An OAuth error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "error"
+         ],
+         "properties": {
+          "error": {
+           "type": "string",
+           "description": "An OAuth error code."
+          },
+          "error_description": {
+           "type": "string"
+          },
+          "status": {
+           "type": "integer"
+          }
+         },
+         "additionalProperties": true
+        }
+       }
+      }
+     },
+     "404": {
+      "$ref": "#/components/responses/Error"
+     },
+     "default": {
+      "$ref": "#/components/responses/Error"
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "idp"
+    ],
+    "operationId": "idpUserinfoPost",
+    "summary": "The claims of the signed-in user",
+    "description": "With Authorization: Bearer and the access token. Errors are in the form of RFC 6749: error (a code) and error_description. ",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The provider's public id.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "7c1e0b9a4d2f8e635a10"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "sub"
+         ],
+         "properties": {
+          "sub": {
+           "type": "string"
+          }
+         },
+         "additionalProperties": true
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "An OAuth error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "error"
+         ],
+         "properties": {
+          "error": {
+           "type": "string",
+           "description": "An OAuth error code."
+          },
+          "error_description": {
+           "type": "string"
+          },
+          "status": {
+           "type": "integer"
+          }
+         },
+         "additionalProperties": true
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "An OAuth error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "error"
+         ],
+         "properties": {
+          "error": {
+           "type": "string",
+           "description": "An OAuth error code."
+          },
+          "error_description": {
+           "type": "string"
+          },
+          "status": {
+           "type": "integer"
+          }
+         },
+         "additionalProperties": true
+        }
+       }
+      }
+     },
+     "404": {
+      "$ref": "#/components/responses/Error"
+     },
+     "default": {
+      "$ref": "#/components/responses/Error"
+     }
+    }
+   }
+  },
+  "/idp/{id}/introspect": {
+   "post": {
+    "tags": [
+     "idp"
+    ],
+    "operationId": "idpIntrospect",
+    "summary": "Is a token active?",
+    "description": "RFC 7662. Errors are in the form of RFC 6749: error (a code) and error_description. ",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The provider's public id.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "7c1e0b9a4d2f8e635a10"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "active"
+         ],
+         "properties": {
+          "active": {
+           "type": "boolean"
+          }
+         },
+         "additionalProperties": true
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "An OAuth error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "error"
+         ],
+         "properties": {
+          "error": {
+           "type": "string",
+           "description": "An OAuth error code."
+          },
+          "error_description": {
+           "type": "string"
+          },
+          "status": {
+           "type": "integer"
+          }
+         },
+         "additionalProperties": true
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "An OAuth error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "error"
+         ],
+         "properties": {
+          "error": {
+           "type": "string",
+           "description": "An OAuth error code."
+          },
+          "error_description": {
+           "type": "string"
+          },
+          "status": {
+           "type": "integer"
+          }
+         },
+         "additionalProperties": true
+        }
+       }
+      }
+     },
+     "405": {
+      "description": "An OAuth error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "error"
+         ],
+         "properties": {
+          "error": {
+           "type": "string",
+           "description": "An OAuth error code."
+          },
+          "error_description": {
+           "type": "string"
+          },
+          "status": {
+           "type": "integer"
+          }
+         },
+         "additionalProperties": true
+        }
+       }
+      }
+     },
+     "404": {
+      "$ref": "#/components/responses/Error"
+     },
+     "default": {
+      "$ref": "#/components/responses/Error"
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/x-www-form-urlencoded": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "token"
+        ],
+        "properties": {
+         "client_id": {
+          "type": "string"
+         },
+         "client_secret": {
+          "type": "string",
+          "description": "Or send both as Authorization: Basic."
+         },
+         "token": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/idp/{id}/revoke": {
+   "post": {
+    "tags": [
+     "idp"
+    ],
+    "operationId": "idpRevoke",
+    "summary": "Revoke a token",
+    "description": "RFC 7009: the answer is the same for a token it does not know. A revoked access token stops working at userinfo and introspect; an application that only checks the signature accepts it until it expires. Errors are in the form of RFC 6749: error (a code) and error_description. ",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The provider's public id.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "7c1e0b9a4d2f8e635a10"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "An OAuth error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "error"
+         ],
+         "properties": {
+          "error": {
+           "type": "string",
+           "description": "An OAuth error code."
+          },
+          "error_description": {
+           "type": "string"
+          },
+          "status": {
+           "type": "integer"
+          }
+         },
+         "additionalProperties": true
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "An OAuth error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "error"
+         ],
+         "properties": {
+          "error": {
+           "type": "string",
+           "description": "An OAuth error code."
+          },
+          "error_description": {
+           "type": "string"
+          },
+          "status": {
+           "type": "integer"
+          }
+         },
+         "additionalProperties": true
+        }
+       }
+      }
+     },
+     "405": {
+      "description": "An OAuth error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "error"
+         ],
+         "properties": {
+          "error": {
+           "type": "string",
+           "description": "An OAuth error code."
+          },
+          "error_description": {
+           "type": "string"
+          },
+          "status": {
+           "type": "integer"
+          }
+         },
+         "additionalProperties": true
+        }
+       }
+      }
+     },
+     "404": {
+      "$ref": "#/components/responses/Error"
+     },
+     "default": {
+      "$ref": "#/components/responses/Error"
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/x-www-form-urlencoded": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "token"
+        ],
+        "properties": {
+         "client_id": {
+          "type": "string"
+         },
+         "client_secret": {
+          "type": "string",
+          "description": "Or send both as Authorization: Basic."
+         },
+         "token": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/idp/{id}/logout": {
+   "get": {
+    "tags": [
+     "idp"
+    ],
+    "operationId": "idpLogout",
+    "summary": "Sign out",
+    "description": "There is no session to end: this sends the browser back.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The provider's public id.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "7c1e0b9a4d2f8e635a10"
+     },
+     {
+      "name": "post_logout_redirect_uri",
+      "in": "query",
+      "required": false,
+      "description": "A registered logout address.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "id_token_hint",
+      "in": "query",
+      "required": false,
+      "description": "With a current ID token the browser returns by itself; without one, a page has the link.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "client_id",
+      "in": "query",
+      "required": false,
+      "description": "When there is no id_token_hint.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "state",
+      "in": "query",
+      "required": false,
+      "description": "Returned as sent.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "A page",
+      "content": {
+       "text/html": {
+        "schema": {
+         "type": "string"
+        }
+       }
+      }
+     },
+     "302": {
+      "description": "To post_logout_redirect_uri."
+     },
+     "400": {
+      "description": "A page",
+      "content": {
+       "text/html": {
+        "schema": {
+         "type": "string"
+        }
+       }
+      }
+     },
+     "404": {
+      "$ref": "#/components/responses/Error"
+     },
+     "default": {
+      "$ref": "#/components/responses/Error"
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "idp"
+    ],
+    "operationId": "idpLogoutPost",
+    "summary": "Sign out",
+    "description": "There is no session to end: this sends the browser back.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "The provider's public id.",
+      "schema": {
+       "type": "string"
+      },
+      "example": "7c1e0b9a4d2f8e635a10"
+     },
+     {
+      "name": "post_logout_redirect_uri",
+      "in": "query",
+      "required": false,
+      "description": "A registered logout address.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "id_token_hint",
+      "in": "query",
+      "required": false,
+      "description": "With a current ID token the browser returns by itself; without one, a page has the link.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "client_id",
+      "in": "query",
+      "required": false,
+      "description": "When there is no id_token_hint.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "state",
+      "in": "query",
+      "required": false,
+      "description": "Returned as sent.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "A page",
+      "content": {
+       "text/html": {
+        "schema": {
+         "type": "string"
+        }
+       }
+      }
+     },
+     "302": {
+      "description": "To post_logout_redirect_uri."
+     },
+     "400": {
+      "description": "A page",
+      "content": {
+       "text/html": {
+        "schema": {
+         "type": "string"
         }
        }
       }

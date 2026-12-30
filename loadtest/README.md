@@ -1,7 +1,7 @@
 # Load test
 
 Three [Locust](https://locust.io) scripts that load a **deployed** Test Helper API for about
-ten minutes and reconcile the result through the API's own `recon` service. No AWS
+twelve minutes and reconcile the result through the API's own `recon` service. No AWS
 credentials are needed.
 
 ```powershell
@@ -15,7 +15,7 @@ staging. The repository variable `LOADTEST_USERS` sets the number of users there
 
 | Script | Users | What it does |
 |---|---:|---|
-| `a_cycle.py` | 1 | creates 20 lists and two signing keys, then moves the state on every 90 s |
+| `a_cycle.py` | 1 | creates 20 lists, two signing keys and an identity provider, then moves the state on every 90 s |
 | `b_load.py` | `--users` | the main load: does the work of the current state |
 | `c_recon.py` | 1 | lists the short and over records of all 20 lists, without pause, until `b_load.py` is complete; then checks the final counts |
 
@@ -37,6 +37,7 @@ the time; `LOADTEST_NAMESPACE` overrides both. A namespace can be used once.
 | `<ns>_totp` | TOTP secrets, by user id |
 | `<ns>_device_<random>` | one passkey |
 | `<ns>_jwt` | the run's two `jwt` signing keys (RS256 and ES256), until the end of the run |
+| `<ns>_idp` | the run's identity provider and its two clients (one with a secret, one with PKCE), until the end of the run |
 
 ## States
 
@@ -49,11 +50,13 @@ the time; `LOADTEST_NAMESPACE` overrides both. A namespace can be used once.
 | `lock` | `lock/acquire` (wait 20 s) -> the full list -> `lock/release` |
 | `qr` | a QR code with random text, format and error correction |
 | `jwt` | a random user from a random list -> `jwt/sign` for that user with one of the two keys -> the key's `jwks.json` -> `jwt/verify`, which must find the token valid |
+| `idp` | a random user from a random list -> `idp/users/save` -> the sign-in page -> signs in with one of two sign-in methods, and takes the code from the redirect -> `token` (with the client's secret, or PKCE) -> `userinfo` -> `token` again with the refresh token. The ID tokens must have the method's `amr` |
 | `finish` | everything stops |
 
 Each user starts one iteration a second (`PACE` in `b_load.py`), so 20 users are about 80
 requests a second in `names`. `webhook` runs faster than `names`, because it has the same 90 s
-to empty the queues that `names` filled.
+to empty the queues that `names` filled. `idp` runs slower, because it makes seven requests an
+iteration: the same 80 a second or so.
 
 ## Pass or fail
 
@@ -73,7 +76,9 @@ Locust HTML report per script, and `recon-timeline.csv` (short and over through 
   requests count as failures here; they are not retried.
 * **Where it runs.** GitHub's runners are mostly in the United States, so the times include
   the distance to your region. Compare runs from the same place only.
-* **Data left behind.** Only the `jwt` signing keys are deleted at the end. Webhook events, recon sets and passkeys
+* **Data left behind.** Only the `jwt` signing keys and the identity provider are deleted at the end. Webhook events, recon sets and passkeys
   expire; lists, variables and TOTP secrets do not.
 * Not covered: `mail`, `sms`, `voice`, `health` and `trace` (on purpose), and `perf`. `jwt/keys/create` is called only
-  twice, in setup: making RSA keys under load would measure the search for primes.
+  twice, in setup: making RSA keys under load would measure the search for primes. `idp/create`, once, for the same
+  reason. The load test reads ID tokens but does not check their signatures, which would be work for the
+  load generator; `userinfo` checks the access token's, and the regression suite checks both.

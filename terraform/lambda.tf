@@ -114,6 +114,14 @@ locals {
         JWT_MAX_LIFE_SECONDS = tostring(var.jwt_max_life_seconds)
       }
     }
+    idp = {
+      runtime = var.nodejs_runtime, handler = "idp.handler", role = "idp", memory = 1024, timeout = 29
+      env = {
+        BASE_URL             = local.base_url
+        IDP_TABLE            = aws_dynamodb_table.this["idp"].name
+        JWT_MAX_LIFE_SECONDS = tostring(var.jwt_max_life_seconds)
+      }
+    }
     lock = {
       runtime = var.python_runtime, handler = "lock.handler", role = "lock", memory = 128, timeout = 29
       env = {
@@ -251,6 +259,7 @@ locals {
     totp       = "v1"
     passkey    = "v1"
     jwt        = "v1"
+    idp        = "v1"
     qr         = "v1"
     perf       = "v1"
     recon      = "v1"

@@ -194,7 +194,7 @@ variable "passkey_retention_days" {
 
 # ------------------------------------------------------------------ JSON Web Tokens
 variable "jwt_max_life_seconds" {
-  description = "The longest, in seconds from now, that a token made by jwt/sign may last. It limits what a leaked token is worth."
+  description = "The longest, in seconds from now, that a token made by jwt/sign or an idp provider may last. It limits what a leaked token is worth."
   type        = number
   default     = 86400
 

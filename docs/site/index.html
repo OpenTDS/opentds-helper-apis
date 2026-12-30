@@ -103,6 +103,13 @@ button.small.primary { background: var(--accent); border-color: var(--accent); c
 .ex .actions { display: flex; gap: 6px; grid-row: 1 / span 2; grid-column: 2; }
 .open { display: inline-block; padding: 5px 12px; border-radius: 7px; background: var(--accent); color: #fff; text-decoration: none; font-weight: 600; font-size: 0.9em; white-space: nowrap; }
 @media (prefers-color-scheme: dark) { .open { color: #0d1a15; } }
+.ex .url.request { white-space: pre-wrap; }
+.ex .answer { grid-column: 1 / -1; margin: 0; }
+.ex .answer pre { margin: 6px 0 0; font-size: 0.88em; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ex .needs { color: var(--muted); font-size: 0.88em; font-style: italic; }
+.ex h4 { margin: 0; font-size: 1em; color: var(--muted); }
+button.open { border: 0; font-family: inherit; line-height: inherit; cursor: pointer; }
+.open:disabled { background: var(--line); color: var(--muted); cursor: default; }
 .refbox { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; background: var(--code-bg); border-radius: 8px; padding: 10px 12px; margin: 10px 0 0; font-size: 0.93em; }
 .ex-section { padding: 26px 0; border-top: 1px solid var(--line); }
 .ex-section h2 code { font-size: 0.9em; background: var(--accent-soft); color: var(--accent); }
@@ -167,7 +174,7 @@ footer { border-top: 1px solid var(--line); padding: 26px 0 40px; color: var(--m
     <div class="table-scroll">
     <table>
       <tr><th>Rule</th><th>What it means</th></tr>
-      <tr><td>GET everywhere</td><td>Every action answers GET. The few that take a file or message body also accept POST.</td></tr>
+      <tr><td>GET everywhere</td><td>Every action answers GET. The few that take a file or message body also accept POST. (The exceptions are what OAuth fixes as POST, in <code>idp</code>.)</td></tr>
       <tr><td><code>key</code> is your namespace</td><td>Data lives under a key you choose. Nothing needs creating first. Use a fresh random key for each test run so runs never collide.</td></tr>
       <tr><td>Same verbs, same meaning</td><td><code>push</code> appends, <code>pop</code> takes the next item, <code>get</code> reads one, <code>set</code> writes one, <code>list</code> reads many, <code>reset</code> rewinds, <code>clear</code> deletes.</td></tr>
       <tr><td><code>wait</code> instead of polling</td><td>Calls that wait for something (an email, a webhook, a lock) take <code>wait=</code> seconds, up to 20, and return the moment it happens.</td></tr>
@@ -215,6 +222,7 @@ footer { border-top: 1px solid var(--line); padding: 26px 0 40px; color: var(--m
       <p>Script a journey against one of them using <code>mail/pop</code> to catch its emails,
         <code>totp</code> to answer its MFA prompts, <code>passkey</code> to sign in with passkeys,
         <code>jwt</code> to sign the tokens an API expects,
+        <code>idp</code> to stand in for the identity provider of a single sign-on,
         <code>webhook</code> to capture its callbacks and
         <code>lists</code> to share test accounts between virtual users. Or give your AI coding assistant the
         guide at <a href="{BASE_URL}/llms.txt">{BASE_URL}/llms.txt</a> and ask it to write the test for you.</p>
@@ -291,7 +299,7 @@ footer { border-top: 1px solid var(--line); padding: 26px 0 40px; color: var(--m
     <p class="lede">This page has just called two endpoints for you: <code>lists/codes</code> for a unique run
       key and <code>names/get</code> for a test persona. Every example below is built from that data. Click
       <strong>Open</strong> to run it — each opens in its own window, so you can watch one call change what the
-      next one returns.</p>
+      next one returns. Where a call needs a POST, a button sends it from this page and shows the answer.</p>
     <div class="controls">
       <label for="region">Persona region</label>
       <select id="region">
@@ -324,6 +332,7 @@ footer { border-top: 1px solid var(--line); padding: 26px 0 40px; color: var(--m
     </div>
   </div>
 
+  <nav class="subnav" id="ex-nav" aria-label="Examples by service"></nav>
   <div id="ex-sections"></div>
 </div>
 </main>
@@ -343,6 +352,24 @@ footer { border-top: 1px solid var(--line); padding: 26px 0 40px; color: var(--m
 <script>
 (function () {
   'use strict';
+  // Where a sign-in or logout started by the idp examples comes back to: this same page, in the
+  // window that signed in. Hand the answer to the page that is waiting for it.
+  var back = new URLSearchParams(location.search);
+  var RETURN = 'idpdemo-';
+  if ((back.get('state') || '').indexOf(RETURN) === 0) {
+    if (window.BroadcastChannel) {
+      new BroadcastChannel('idp-examples').postMessage({ state: back.get('state'), code: back.get('code'), error: back.get('error') });
+    }
+    var out = back.get('state').indexOf(RETURN + 'out-') === 0;
+    history.replaceState(null, '', location.pathname);       // the code does not stay in the address
+    document.querySelector('header.top nav').style.display = 'none';
+    document.querySelector('main').innerHTML = '<div class="hero"><h1 id="returned"></h1><p class="lede" id="returned-why"></p></div>';
+    document.getElementById('returned').textContent = back.get('error') ? 'Not signed in: ' + back.get('error') : out ? 'Signed out' : 'Signed in';
+    document.getElementById('returned-why').textContent = back.get('error') || out
+      ? 'The provider has sent the browser back to the application. Close this window and go back to the examples.'
+      : 'The provider has sent the browser back to the application, with a code. Close this window: the examples page has the code, and the next step swaps it for tokens.';
+    return;
+  }
   var BASE = '{BASE_URL}';
   var DOMAIN = '{MAIL_DOMAIN}';
   // A fresh random base32 secret per run, so the entry on a phone is unique.
@@ -420,6 +447,7 @@ footer { border-top: 1px solid var(--line); padding: 26px 0 40px; color: var(--m
 
   async function newRun() {
     var region = document.getElementById('region').value;
+    idpForget();
     ['codes', 'names'].forEach(function (n) {
       var st = document.getElementById('st-' + n); st.textContent = 'loading…'; st.className = 'status';
     });
@@ -574,6 +602,7 @@ footer { border-top: 1px solid var(--line); padding: 26px 0 40px; color: var(--m
             ['The public side', 'What to give the application.', 'jwt/keys/get', function (ref) { return { ref: ref }; }],
             ['Delete the key', '', 'jwt/keys/delete', function (ref) { return { ref: ref }; }]
           ] } },
+      { id: 'idp', title: 'idp', panel: idpPanel, blurb: 'An OpenID Connect identity provider of your own, to test a federated login. Here this page plays the application: it makes a provider, adds the persona as a user, registers itself, and then signs the user in as Salesforce, Cognito or your own application would. Work down the steps. A step that needs a POST (or a header) has a button that sends it from this page and shows the answer.' },
       { id: 'webhook', title: 'webhook', blurb: 'Give a system under test this receive URL, then read back what it sent. Open the waiting list call first, then the receive call within 20 s.',
         ex: [
           ['Wait for a webhook', 'Holds up to 20 s for one received after this page loaded.', 'webhook/list', function () { return { key: S.key, since: S.pageTime, wait: 20 }; }],
@@ -720,6 +749,211 @@ footer { border-top: 1px solid var(--line); padding: 26px 0 40px; color: var(--m
     return box;
   }
 
+  // ------------------------------------------------------------- idp: a whole federated sign-in
+  var I = {};                 // what the steps have learnt: provider, client, code, tokens
+  var HERE = location.origin + '/';
+  var idpWaiting = null;      // called when the sign-in window comes back
+  if (window.BroadcastChannel) {
+    new BroadcastChannel('idp-examples').onmessage = function (ev) { if (idpWaiting) idpWaiting(ev.data); };
+  }
+  // Providers are kept until deleted, so a new run takes the old one away.
+  function idpForget() {
+    if (I.p) fetch(url('idp/delete', { ref: I.p.ref }), { keepalive: true }).catch(function () {});
+    I = {};
+  }
+  function b64url(bytes) { return btoa(String.fromCharCode.apply(null, bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
+  function unb64url(s) { return Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), function (c) { return c.charCodeAt(0); }); }
+  function random() { return b64url(crypto.getRandomValues(new Uint8Array(24))); }
+  function jwtPart(token, n) { return JSON.parse(new TextDecoder().decode(unb64url(token.split('.')[n]))); }
+
+  function idpPanel() {
+    var run = I;              // an answer that arrives after New run is ignored
+    // The person the next POST adds, and the last one that was added: that one can sign in.
+    I.person = person(S.person, 'female', S.code6);
+    var user = function () { return I.saved || I.person; };
+    function person(names, who, code) {
+      var first = slug(names.ascii[who + 'FirstName']), last = slug(names.ascii[who + 'LastName']);
+      return { user: first + '.' + last, password: 'pw-' + code, claims: {
+        email: first + '.' + last + '-' + code.toLowerCase() + '@' + DOMAIN, email_verified: true,
+        name: names[who + 'FullName'], given_name: names[who + 'FirstName'], family_name: names[who + 'LastName'], roles: ['tester'] } };
+    }
+    async function newPerson(x) {
+      x.busy = true; update();
+      try {
+        var region = document.getElementById('region').value;
+        var res = await Promise.all([getJson(url('names/get', { region: region })), getJson(url('lists/codes'))]);
+        if (run !== I) return;
+        if (res[0].status !== 200 || res[1].status !== 200) throw new Error('HTTP ' + Math.max(res[0].status, res[1].status));
+        I.person = person(res[0].body, Math.random() < 0.5 ? 'female' : 'male', res[1].body.rand6);
+        show(x, 'A new person, not added yet: send the POST', true);
+      } catch (e) { if (run === I) show(x, 'Could not get a new person: ' + e.message, false); }
+      x.busy = false; update();
+    }
+    var provider = function () { return I.p ? null : 'Make a provider first.'; };
+    var client = function () { return provider() || (I.user ? null : 'Add the user first.') || (I.c ? null : 'Register the application first.'); };
+    var signedIn = function () { return client() || (I.t ? null : 'Sign in, and swap the code for tokens, first.'); };
+    var ref = function () { return I.p ? I.p.ref : 'REF'; };
+    var at = function (name) { return I.p ? I.p[name] : BASE + '/idp/ID/' + name.replace('Url', ''); };
+    var withClient = function (form) { form.client_id = 'my-app'; form.client_secret = I.c ? I.c.secret : 'SECRET'; return form; };
+    var keepTokens = function (b) { I.t = b; };
+
+    // Each step: title, why, needs() -> what is missing, then either open() -> an address for a
+    // new window, or method, url(), and optionally json() / form() / bearer() and done(answer).
+    var steps = [
+      { group: 'Set up' },
+      { id: 'create', title: 'Make a provider', why: 'ref is secret and shown only now: whoever has it can add users. issuer and the other addresses are for the application.',
+        method: 'GET', url: function () { return url('idp/create'); }, done: function (b) { I.p = b; } },
+      { id: 'user', title: 'Add a user', why: 'A made-up person and password. The JSON body becomes claims in the ID token. Once added, you can make up another: add as many as you like, and the last one you added signs in below.',
+        extra: { label: 'New person', run: newPerson, when: function () { return I.saved && I.saved === I.person; } }, needs: provider,
+        method: 'POST', url: function () { return url('idp/users/save', { ref: ref(), user: I.person.user, password: I.person.password }); },
+        json: function () { return I.person.claims; },
+        done: function (b) { I.user = b; I.saved = I.person; } },
+      { id: 'client', title: 'Register the application', why: 'redirect is where a sign-in may return: here, this page. secret is shown only when it is made.', needs: provider,
+        method: 'GET', url: function () { return url('idp/clients/save', { ref: ref(), client: 'my-app', redirect: HERE, logout: HERE, newsecret: 'true' }); }, done: function (b) { I.c = b; } },
+      { id: 'mfa', title: 'Say how a user signed in', why: 'A sign-in method: amr and acr for the token. The user is still asked only for the password.', needs: provider,
+        method: 'GET', url: function () { return url('idp/methods/save', { ref: ref(), method: 'mfa', amr: 'pwd otp mfa', acr: 'urn:example:loa:2' }); }, done: function () { I.mfa = true; } },
+      { id: 'refused', title: 'And one that refuses', why: 'The application gets this error instead of a code.', needs: provider,
+        method: 'GET', url: function () { return url('idp/methods/save', { ref: ref(), method: 'refused', error: 'access_denied' }); } },
+      { id: 'discovery', title: 'What the application reads', why: 'The discovery document. Most applications need only the issuer, the client and the secret.', needs: provider,
+        open: function () { return at('openidConfigurationUrl').replace('ID/openidConfiguration', 'ID/.well-known/openid-configuration'); } },
+
+      { group: 'Sign in, as a browser and an application do' },
+      { id: 'signin', title: 'Sign in', why: 'The application sends the browser to the provider’s sign-in page. If you saved the methods above, choose one there in the list.', needs: client,
+        note: function () { return 'Sign in as ' + user().user + ' with the password ' + user().password; },
+        open: function () {
+          return at('authorizeUrl') + '?' + q({ client_id: 'my-app', redirect_uri: HERE, response_type: 'code', scope: 'openid email profile', state: I.state || 'STATE', nonce: I.nonce || 'NONCE', login_hint: user().user });
+        },
+        before: function () { I.state = RETURN + random(); I.nonce = random(); },
+        waiting: 'Waiting for the sign-in window…' },
+      { id: 'token', title: 'Swap the code for tokens', why: 'The code works once, for a minute.', needs: function () { return client() || (I.code ? null : 'Sign in first: the browser brings back the code.'); },
+        method: 'POST', url: function () { return at('tokenUrl'); },
+        form: function () { return withClient({ grant_type: 'authorization_code', code: I.code || 'CODE', redirect_uri: HERE }); },
+        done: keepTokens, always: function () { I.code = null; } },
+      { id: 'check', title: 'Check the ID token', why: 'What every application must do: the signature against the published key, then the issuer, the audience, the expiry and the nonce. This page does it itself; only the key is fetched.', needs: signedIn,
+        method: 'GET', url: function () { return at('jwksUrl').replace('ID/jwks', 'ID/jwks.json'); }, label: 'Check', answer: checkIdToken },
+      { id: 'userinfo', title: 'Ask who signed in', why: 'Needs the access token in a header, so it has a button.', needs: signedIn,
+        method: 'GET', url: function () { return at('userinfoUrl'); }, bearer: function () { return I.t ? I.t.access_token : 'ACCESS_TOKEN'; } },
+      { id: 'refresh', title: 'Refresh', why: 'New tokens without signing in again. A refresh token works once: the answer has the next one.', needs: signedIn,
+        method: 'POST', url: function () { return at('tokenUrl'); }, form: function () { return withClient({ grant_type: 'refresh_token', refresh_token: I.t ? I.t.refresh_token : 'REFRESH_TOKEN' }); },
+        done: function (b) { I.t = b; I.nonce = undefined; } },
+      { id: 'logout', title: 'Sign out', why: 'With the ID token as a hint, the browser is sent back by itself.', needs: signedIn,
+        open: function () { return at('logoutUrl') + '?' + q({ post_logout_redirect_uri: HERE, id_token_hint: I.t ? I.t.id_token : 'ID_TOKEN', state: RETURN + 'out-' + S.run }); } },
+
+      { group: 'Without the sign-in page' },
+      { id: 'password', title: 'Sign in with a user name and password', why: 'The password grant: one call for a script or a load test that has no browser.', needs: client,
+        method: 'POST', url: function () { return at('tokenUrl'); }, form: function () { return withClient({ grant_type: 'password', username: user().user, password: user().password, scope: 'openid email' }); },
+        done: function (b) { I.t = b; I.nonce = undefined; } },
+      { id: 'withmfa', title: 'The same, as if with a one-time code', why: 'method=mfa. Then check the ID token above: it has amr and acr.', needs: function () { return client() || (I.mfa ? null : 'Save the method mfa first.'); },
+        method: 'POST', url: function () { return at('tokenUrl'); }, form: function () { return withClient({ grant_type: 'password', username: user().user, password: user().password, scope: 'openid email', method: 'mfa' }); },
+        done: function (b) { I.t = b; I.nonce = undefined; } },
+      { id: 'wrong', title: 'With the wrong password', why: 'What the application must cope with: HTTP 400, invalid_grant.', needs: client,
+        method: 'POST', url: function () { return at('tokenUrl'); }, form: function () { return withClient({ grant_type: 'password', username: user().user, password: 'wrong' }); } },
+      { id: 'machine', title: 'A token for the application itself', why: 'Client credentials: no user, so no ID token.', needs: client,
+        method: 'POST', url: function () { return at('tokenUrl'); }, form: function () { return withClient({ grant_type: 'client_credentials', scope: 'orders:read' }); } },
+
+      { group: 'Look, revoke and tidy up' },
+      { id: 'introspect', title: 'Is the access token active?', why: 'active:true, until it expires or is revoked.', needs: signedIn,
+        method: 'POST', url: function () { return at('introspectUrl'); }, form: function () { return withClient({ token: I.t ? I.t.access_token : 'ACCESS_TOKEN' }); } },
+      { id: 'revoke', title: 'Revoke it', why: 'Then ask again above: active:false. userinfo refuses it too.', needs: signedIn,
+        method: 'POST', url: function () { return at('revokeUrl'); }, form: function () { return withClient({ token: I.t ? I.t.access_token : 'ACCESS_TOKEN' }); } },
+      { id: 'users', title: 'The users', why: 'Never their passwords.', needs: provider, open: function () { return url('idp/users/list', { ref: ref() }); } },
+      { id: 'clients', title: 'The applications', why: 'Never their secrets.', needs: provider, open: function () { return url('idp/clients/list', { ref: ref() }); } },
+      { id: 'delete', title: 'Delete the provider', why: 'With its users and applications. Otherwise it is kept (New run also deletes it).', needs: provider,
+        method: 'GET', url: function () { return url('idp/delete', { ref: ref() }); }, done: function () { I.p = I.user = I.saved = I.c = I.mfa = I.t = I.code = I.state = I.nonce = undefined; } }
+    ];
+
+    var ul = el('ul', { class: 'ex' });
+    var redraw = steps.map(function (x) {
+      var li = el('li'); ul.appendChild(li);
+      if (x.group) { li.appendChild(el('h4', {}, x.group)); return function () {}; }
+      li.id = 'idp-' + x.id;
+      var head = el('div'); head.appendChild(el('div', { class: 'what' }, x.title)); head.appendChild(el('div', { class: 'why' }, x.why));
+      var note = el('div', { class: 'needs' }); head.appendChild(note);
+      var btn = el('button', { class: 'open', type: 'button' }, x.open ? 'Open ↗' : x.label || 'Send ' + x.method);
+      var act = el('div', { class: 'actions' });
+      var other = x.extra && el('button', { class: 'small', type: 'button' }, x.extra.label);
+      if (other) { act.appendChild(other); other.addEventListener('click', async function () { await x.extra.run(x); if (!btn.disabled) btn.focus({ preventScroll: true }); }); }
+      act.appendChild(btn);
+      var code = el('div', { class: 'url request' });
+      x.answerBox = el('div', { class: 'answer', 'aria-live': 'polite' });
+      [head, act, code, x.answerBox].forEach(function (e) { li.appendChild(e); });
+      btn.addEventListener('click', function () {
+        if (x.open) {
+          if (x.before) x.before();
+          update();
+          if (x.waiting) x.answerBox.textContent = x.waiting;
+          openWin(x.open());
+        } else { send(x, btn); }
+      });
+      return function () {
+        var missing = x.needs ? x.needs() : null;
+        btn.disabled = !!missing || !!x.busy;
+        if (other) { other.hidden = !x.extra.when(); other.disabled = !!x.busy; }     // offered once this person is added
+        note.textContent = missing || (x.note ? x.note() : '');
+        code.textContent = describe(x);
+      };
+    });
+    function update() { redraw.forEach(function (f) { f(); }); }
+
+    function describe(x) {
+      if (x.open) return 'GET ' + x.open();
+      var t = x.method + ' ' + x.url();
+      if (x.bearer) t += '\nAuthorization: Bearer ' + x.bearer();
+      if (x.json) t += '\nContent-Type: application/json\n\n' + JSON.stringify(x.json(), null, 2);
+      if (x.form) t += '\nContent-Type: application/x-www-form-urlencoded\n\n' + new URLSearchParams(x.form()).toString().replace(/&/g, '\n&');
+      return t;
+    }
+
+    function show(x, title, good, body) {
+      x.answerBox.textContent = '';
+      x.answerBox.appendChild(el('span', { class: 'status ' + (good ? 'ok' : 'err') }, title));
+      if (body !== undefined) { var pre = el('pre'); pre.appendChild(el('code', {}, JSON.stringify(body, null, 2))); x.answerBox.appendChild(pre); }
+    }
+
+    async function send(x) {
+      var o = { method: x.method, headers: { Accept: 'application/json' } };
+      if (x.bearer) o.headers.Authorization = 'Bearer ' + x.bearer();
+      if (x.json) { o.headers['Content-Type'] = 'application/json'; o.body = JSON.stringify(x.json()); }
+      if (x.form) o.body = new URLSearchParams(x.form());
+      x.busy = true; update(); x.answerBox.textContent = 'calling…';
+      try {
+        var t0 = performance.now();
+        var r = await fetch(x.url(), o), b = await r.json();
+        var title = 'HTTP ' + r.status + ' · ' + Math.round(performance.now() - t0) + ' ms';
+        if (run !== I) return;
+        if (r.ok && x.answer) { b = await x.answer(b); title = b.good ? 'The token is good' : 'The token is NOT good'; show(x, title, b.good, b); }
+        else { show(x, title, r.ok, b); if (r.ok && x.done) x.done(b); }
+      } catch (e) { show(x, 'Could not send it: ' + e.message, false); }
+      if (x.always) x.always();
+      x.busy = false; update();
+    }
+
+    async function checkIdToken(set) {
+      var parts = I.t.id_token ? I.t.id_token.split('.') : [];
+      if (parts.length !== 3) return { good: false, why: 'the last answer had no ID token' };
+      var head = jwtPart(I.t.id_token, 0), c = jwtPart(I.t.id_token, 1), now = Date.now() / 1000;
+      var jwk = set.keys.filter(function (k) { return k.kid === head.kid; })[0];
+      var checks = { keyFound: !!jwk, signature: false, issuer: c.iss === I.p.issuer, audience: c.aud === 'my-app', notExpired: c.exp > now - 60 };
+      if (I.nonce) checks.nonce = c.nonce === I.nonce;       // only a sign-in through the page has one
+      if (jwk) {
+        var alg = { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' };
+        var key = await crypto.subtle.importKey('jwk', { kty: jwk.kty, n: jwk.n, e: jwk.e }, alg, false, ['verify']);
+        checks.signature = await crypto.subtle.verify(alg, key, unb64url(parts[2]), new TextEncoder().encode(parts[0] + '.' + parts[1]));
+      }
+      return { good: Object.keys(checks).every(function (k) { return checks[k]; }), checks: checks, header: head, claims: c };
+    }
+
+    idpWaiting = function (m) {
+      if (run !== I || m.state !== I.state) return;          // another page's sign-in, or an old one
+      var x = steps.filter(function (s) { return s.id === 'signin'; })[0];
+      I.code = m.code;
+      show(x, m.error ? 'The browser came back with an error' : 'The browser came back with a code', !m.error, m.error ? { error: m.error, state: m.state } : { code: m.code, state: m.state });
+      update();
+    };
+    update();
+    return ul;
+  }
+
   function buildUrl(path, params) { return path ? url(path, params) : BASE; }
 
   function exList(items, refInput) {
@@ -753,11 +987,14 @@ footer { border-top: 1px solid var(--line); padding: 26px 0 40px; color: var(--m
   function render() {
     var root = document.getElementById('ex-sections');
     root.textContent = '';
+    var nav = document.getElementById('ex-nav');
+    nav.textContent = '';
     sections().forEach(function (sec) {
+      nav.appendChild(el('a', { href: '#ex-' + sec.id }, sec.title));
       var s = el('section', { class: 'ex-section', id: 'ex-' + sec.id });
       var h = el('h2'); h.appendChild(el('code', {}, sec.title)); s.appendChild(h);
       s.appendChild(el('p', { class: 'muted' }, sec.blurb));
-      s.appendChild(exList(sec.ex));
+      s.appendChild(sec.panel ? sec.panel() : exList(sec.ex));
       if (sec.id === 'totp') s.appendChild(phonePanel());
       if (sec.ref) {
         var box = el('div', { class: 'refbox' });

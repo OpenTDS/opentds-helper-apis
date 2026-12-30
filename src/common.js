@@ -14,7 +14,8 @@ const FALSE = ['0', 'false', 'no', 'off', 'n', 'f', ''];
 const CORS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET,POST,PUT,PATCH,DELETE,OPTIONS,HEAD',
-  'Access-Control-Allow-Headers': '*',
+  // '*' does not cover Authorization (Fetch standard): a page needs it named to call idp userinfo.
+  'Access-Control-Allow-Headers': '*, Authorization',
   'Access-Control-Expose-Headers': '*',
 };
 

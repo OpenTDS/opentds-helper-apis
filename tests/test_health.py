@@ -130,6 +130,7 @@ class FakeApi:
         self.delay = {}          # service -> seconds to sleep before answering
         self.log = []
         self.jwt, self.body, self.bad_token = None, '', False
+        self.idp = None
         self.traces = []         # the X-Amzn-Trace-Id each probe request carried
 
     def __call__(self, method, url, body=None, headers=None, timeout=10):
@@ -154,7 +155,7 @@ class FakeApi:
                 hdrs['X-Build'] = self.build[service]
             return health.Resp(res['statusCode'], hdrs, res['body'])
         else:
-            if service == 'jwt' and body:
+            if service in ('jwt', 'idp') and body:
                 self.body = body.decode('utf-8')
             status, out = getattr(self, 'fake_' + service)(action, qs)
         hdrs = {'Content-Type': 'application/json', 'X-Build': self.build.get(service, BUILD)}
@@ -207,6 +208,34 @@ class FakeApi:
         if action == 'keys/delete':
             self.jwt = None
             return 200, {'id': 'a' * 20, 'deleted': True}
+        raise AssertionError(action)
+
+    def fake_idp(self, action, qs):
+        # idp is Node (tests/node/idp.test.js): enough of it to run the probe's own checks.
+        from passkey_crypto import _i2b, b64url, rs256_sign, rsa_generate
+        base = 'https://api.example.com/v1/idp/' + 'b' * 20
+        if action == 'create':
+            FakeApi.rsa = getattr(FakeApi, 'rsa', None) or rsa_generate()
+            self.idp = 'made'
+            return 200, {'ref': 'i' + '1' * 40, 'id': 'b' * 20, 'issuer': base}
+        if action == 'users/save':
+            return 200, {'user': qs['user'], 'sub': 'sub-1'}
+        if action == 'clients/save':
+            return 200, {'client': qs['client'], 'secret': 's3'}
+        if action.endswith('/token'):
+            form = dict(urllib.parse.parse_qsl(self.body))
+            assert form['client_secret'] == 's3' and form['username'] == 'health'
+            part = '.'.join(b64url(json.dumps(x).encode()) for x in (
+                {'alg': 'RS256', 'kid': 'k1'}, {'iss': base, 'sub': 'sub-1', 'aud': 'health'}))
+            sig = rs256_sign(self.rsa, (part if not self.bad_token else 'x').encode())
+            return 200, {'id_token': part + '.' + b64url(sig), 'access_token': 'at'}
+        if action.endswith('/jwks.json'):
+            return 200, {'keys': [{'kid': 'k1', 'n': b64url(_i2b(self.rsa['n'])), 'e': b64url(_i2b(self.rsa['e']))}]}
+        if action.endswith('/userinfo'):
+            return 200, {'sub': 'sub-1'}
+        if action == 'delete':
+            self.idp = None
+            return 200, {'id': 'b' * 20, 'deleted': True}
         raise AssertionError(action)
 
     def fake_mail(self, action, qs):
@@ -362,7 +391,7 @@ def test_check_all_ok_then_cached(api):
     assert set(b['services']) == set(health.PROBES)
     assert all(p['status'] == 'ok' and p['build'] == BUILD for p in b['services'].values())
     assert b['cached'] is False and b['buildMismatch'] == [] and b['functionsChecked'] == 2
-    assert b['summary'] == '13 of 13 probes passed' and b['build'] == BUILD
+    assert b['summary'] == '14 of 14 probes passed' and b['build'] == BUILD
     assert 'namespace' not in json.dumps(b) and 'health-' not in json.dumps(b)
     # The probes leave nothing behind in the lists or mail fakes.
     assert all(not v for v in api.lists.values())
@@ -601,6 +630,20 @@ def test_jwt_probe_checks_the_signature_and_deletes_its_key(api):
     s, b, _ = check({'fresh': 'true'})
     assert b['services']['jwt']['status'] == 'ok', b['services']['jwt']
     assert ('jwt', 'keys/delete') in api.log and api.jwt is None
+
+
+def test_idp_probe_checks_the_signature_and_deletes_its_provider(api):
+    s, b, _ = check({'fresh': 'true'})
+    assert b['services']['idp']['status'] == 'ok', b['services']['idp']
+    assert ('idp', 'delete') in api.log and api.idp is None
+
+
+def test_idp_probe_fails_on_a_bad_signature_and_still_deletes_its_provider(api):
+    api.bad_token = True
+    s, b, _ = check({'fresh': 'true'})
+    assert b['services']['idp']['status'] == 'fail'
+    assert 'does not verify' in b['services']['idp']['error']
+    assert api.idp is None
 
 
 def test_jwt_probe_fails_on_a_bad_signature_and_still_deletes_its_key(api):

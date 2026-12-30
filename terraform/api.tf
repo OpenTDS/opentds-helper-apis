@@ -42,6 +42,7 @@ locals {
     totp    = "totp"
     passkey = "passkey"
     jwt     = "jwt"
+    idp     = "idp"
     qr      = "qr"
     perf    = "perf"
     recon   = "recon"

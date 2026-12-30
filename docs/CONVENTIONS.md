@@ -12,7 +12,7 @@ https://api.<domain>/v1/<service>/<resource>/<action>
 
 * Everything is lower case. Path segments are single words — no hyphens,
   underscores or camelCase.
-* Services: `lists`, `names`, `lock`, `mail`, `sms`, `webhook`, `totp`, `passkey`, `jwt`, `qr`, `perf`,
+* Services: `lists`, `names`, `lock`, `mail`, `sms`, `webhook`, `totp`, `passkey`, `jwt`, `idp`, `qr`, `perf`,
   `recon`, `voice`, `health`, `trace`.
 * `GET /v1` returns an index of services; `GET /v1/<service>` returns that
   service's actions. An unknown action is a 404 whose body lists the valid ones.
@@ -24,7 +24,7 @@ https://api.<domain>/v1/<service>/<resource>/<action>
 * **Every endpoint answers GET.** An LLM can call the whole API with nothing
   but URLs.
 * Endpoints that take a request body (`lists/import`, `mail/send`,
-  `mail/attachments/save`, `passkey/register`, `passkey/sign`, `jwt/keys/save`, `jwt/sign`, `jwt/verify`, `recon/expect`, `recon/confirm`, `voice/say`,
+  `mail/attachments/save`, `passkey/register`, `passkey/sign`, `jwt/keys/save`, `jwt/sign`, `jwt/verify`, `idp/users/save`, `recon/expect`, `recon/confirm`, `voice/say`,
   `voice/save`, `voice/listen`, `voice/find`, `voice/compare`) also accept POST; the query-string parameters
   are the same. (`voice/say` also takes them as fields of a JSON body, where it
   adds `segments` and `pronounce`; the listening endpoints take the audio as the
@@ -33,6 +33,8 @@ https://api.<domain>/v1/<service>/<resource>/<action>
   `options64` on a GET.)
 * `webhook/receive` accepts any method, because it is the target a system
   under test calls.
+* `idp/{id}/token`, `introspect` and `revoke` accept only POST, and `idp/{id}/authorize` signs in
+  only on a POST: OAuth fixes their form, and credentials must not be in an address.
 * Other endpoints ignore the method, so a POST with query parameters behaves
   the same as the GET. `OPTIONS` returns 204 with CORS headers.
 * No authentication for callers. CORS is open (`Access-Control-Allow-Origin: *`). The one
@@ -40,7 +42,8 @@ https://api.<domain>/v1/<service>/<resource>/<action>
   `X-Device-Key` header, so stored real texts are known to come from configured devices.
   `passkey` is open too, but signs only for the relying parties (domains) the deployment
   lists (`PasskeyRpIds`, plus `localhost`); any other is a 403. `jwt` signs only for a caller who
-  holds the key's secret `ref`, and for at most `JwtMaxLifeSeconds`.
+  holds the key's secret `ref`, and for at most `JwtMaxLifeSeconds`. An `idp` provider is changed
+  only by whoever holds its secret `ref`; what applications call follows OAuth.
 
 ## 3. Query parameters
 
@@ -63,8 +66,8 @@ https://api.<domain>/v1/<service>/<resource>/<action>
 | `key` | Caller-chosen namespace or item key. 1–128 characters: letters, digits and `. _ - : @ + =`, starting with a letter, digit or `+`. Case-sensitive. (`+` must be sent as `%2B` — a bare `+` in a query string arrives as a space.) |
 | `address` | An email address (the mail catcher's namespace). Case-insensitive. |
 | `name` | A named item within a key (a variable, a counter). |
-| `user` | A user within a key (`totp`, `passkey`). |
-| `ref` | A handle the API issued and you pass back: an import, a temporary attachment (received, or made without a `key`), a lock, a generated utterance (`v...`), a listening (`h...`), a trace (`1-...`), a key's signing reference (`j...`: secret). Where two kinds of ref share an endpoint the first letter says which. |
+| `user` | A user within a key (`totp`, `passkey`), or of an identity provider (`idp`). |
+| `ref` | A handle the API issued and you pass back: an import, a temporary attachment (received, or made without a `key`), a lock, a generated utterance (`v...`), a listening (`h...`), a trace (`1-...`), a key's signing reference (`j...`: secret), an identity provider's (`i...`: secret). Where two kinds of ref share an endpoint the first letter says which. |
 | `value` | The value being stored (`recon`: the value being reconciled, matched on both sides). |
 | `text` / `text64` | Literal text (QR payload, search term, words to speak, words expected to be heard). |
 | `wait` | Seconds to hold the request open for something to happen, 0–20 (import: 0–25). 0 = return immediately. Opt-in (default 0) wherever there is a useful answer without waiting; the default is 20 on `voice/listen`, `voice/find` and `voice/compare`, which have nothing to say until the audio is transcribed. Out of time is a 200 with `pending: true`, never an error. |
@@ -96,8 +99,8 @@ The same verb means the same thing in every service.
 | `acquire` / `release` | Take / give back a lock. |
 | `send` / `receive` | Outbound / inbound message. |
 | `register` / `sign` | Act as an authenticator: create a passkey / sign in with one (`passkey`). Each answers a challenge the application under test issued. |
-| `create` / `verify` | Make a key pair and keep it / say whether a token is good (`jwt`). `jwt/sign` signs claims and returns the token. |
-| `save` | Store a file, or a private key (`jwt/keys/save`). |
+| `create` / `verify` | Make a key pair and keep it / say whether a token is good (`jwt`). `idp/create` makes an identity provider. `jwt/sign` signs claims and returns the token. |
+| `save` | Store a file, a private key (`jwt/keys/save`), or a user, client or sign-in method (`idp`). |
 | `make` | Generate a file and store it (`mail/attachments/make`: a PDF). The same parameters and `seed` make the same bytes. |
 | `say` | Turn text into spoken audio. The same request always returns the same stored audio. |
 | `listen` | Turn audio into the words spoken in it. The same audio is transcribed once. |
@@ -156,7 +159,8 @@ Read-only nouns (`codes`, `regions`, `stats`, `series`, `keys`, `export`,
   { "error": "human-readable message", "status": 400 }
   ```
 
-  with extra fields when they help (`hint`, `allowed`, `received`). The only
+  with extra fields when they help (`hint`, `allowed`, `received`). The OAuth endpoints of
+  `idp` use the form of RFC 6749 instead (`error` is a code, with `error_description`). The only other
   exception is an error raised by API Gateway itself before the request reaches
   a service (throttling 429, 504 timeout): `{"error": "...", "gatewayError": "THROTTLED"}`.
 * An unexpected fault is a 500 carrying only `errorType`, the AWS error `code`
@@ -165,7 +169,7 @@ Read-only nouns (`codes`, `regions`, `stats`, `series`, `keys`, `export`,
   has AWS ARNs and account ids replaced with `<aws-resource>` / `<account>`;
   fields that echo the caller's input (`received`) are left as sent.
 * `Cache-Control: no-store` on everything except discovery documents and the public addresses
-  of a `jwt` key (its JWKS and OpenID Connect discovery document: 5 minutes).
+  of a `jwt` key or `idp` provider (JWKS and OpenID Connect discovery document: 5 minutes).
 * Every response carries `X-Build: <build>` — the deployment that produced it
   (`yyyymmdd.hhmm` UTC deploy time, or `dev`). All functions of a deployment
   share one build; `health/get` returns it with the contract `version`

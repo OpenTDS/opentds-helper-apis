@@ -7,6 +7,37 @@ to `/v1`.
 
 ## Unreleased
 
+## 1.7.0 - not yet released
+
+### Added
+
+- `idp`: an OpenID Connect identity provider to federate an application with. `idp/create`
+  makes one with its own issuer and key; `idp/users/save` and `idp/clients/save` add users
+  and applications. It has a sign-in page, the authorization code (with PKCE), implicit,
+  password, client credentials and refresh token grants, userinfo, introspection,
+  revocation and logout. A provider can be changed only with its secret reference. New
+  table and function; `JwtMaxLifeSeconds` also limits its tokens. Covered by
+  `regression/test_idp.py` and by an `idp` state in the load test, which now takes about
+  twelve minutes.
+- `idp/methods/save`: named sign-in methods, which set `amr`, `acr` and `auth_time` or refuse
+  the sign-in, chosen at a sign-in, for a user, or by the application's `acr_values`.
+- `idp` answers with `response_mode=form_post` and the response types that combine `code` with
+  tokens, which Microsoft Power Pages uses by default.
+- `docs/federation.md`: Salesforce, Microsoft Power Pages (Dynamics 365 portals) and Amazon
+  Cognito, step by step.
+- The landing page's live examples go through a whole `idp` sign-in, with the page as the
+  application and buttons for the calls that need a POST, and link to each service. **New person**
+  makes up another user to add.
+
+### Changed
+
+- CORS responses name `Authorization` in `Access-Control-Allow-Headers`: the Fetch standard
+  says that `*` does not include it.
+- The README and the deployment guide say that the GitHub Actions route is tested, and the
+  guide explains approving, re-running and queued releases.
+
+## 1.6.0 - 2026-12-30
+
 ### Added
 
 - `jwt`: signs JSON Web Tokens. `jwt/keys/save` keeps a private key (PEM or JWK) and

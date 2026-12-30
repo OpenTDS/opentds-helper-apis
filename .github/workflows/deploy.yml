@@ -196,7 +196,7 @@ jobs:
       base_url: ${{ needs.deploy.outputs.base_url }}
       label: ${{ inputs.environment }}
 
-  # The ten-minute load test, at the same time as the regression suite. If either fails,
+  # The twelve-minute load test, at the same time as the regression suite. If either fails,
   # this workflow fails, and release.yml goes no further.
   loadtest:
     needs: deploy

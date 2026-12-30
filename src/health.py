@@ -60,7 +60,7 @@ MAIL_WAIT_S = 15            # how long the mail probe waits for its message to a
 RESULT_TTL_S = 7 * 86400
 
 # The services the API exposes.
-SERVICES = ['lists', 'names', 'lock', 'mail', 'sms', 'webhook', 'totp', 'passkey', 'jwt', 'qr',
+SERVICES = ['lists', 'names', 'lock', 'mail', 'sms', 'webhook', 'totp', 'passkey', 'jwt', 'idp', 'qr',
             'perf', 'recon', 'voice', 'health', 'trace']
 CORE = ('lists', 'lock', 'webhook')
 
@@ -352,6 +352,39 @@ def probe_jwt(c):
     return {'checked': 'key made, token signed, verified from the JWKS (ES256), key deleted'}
 
 
+def probe_idp(c):
+    """Make a provider, a user and a client, sign the user in, check the ID token here against
+    the JWKS, and read the user back with the access token."""
+    from passkey_crypto import b64url_decode, rs256_verify
+    p = c.call('idp/create', {'life': 60})
+    expect(p.get('ref') and p.get('id'), 'idp/create did not return a provider')
+    try:
+        u = c.call('idp/users/save', {'ref': p['ref'], 'user': 'health', 'password': c.run_id})
+        k = c.call('idp/clients/save', {'ref': p['ref'], 'client': 'health', 'redirect': 'https://localhost/'})
+        t = c.call('idp/%s/token' % p['id'], method='POST', body=urllib.parse.urlencode({
+            'grant_type': 'password', 'client_id': 'health', 'client_secret': k.get('secret'),
+            'username': 'health', 'password': c.run_id, 'scope': 'openid'}).encode(),
+            headers={'Content-Type': 'application/x-www-form-urlencoded'})
+        jwk = (c.call('idp/%s/jwks.json' % p['id']).get('keys') or [{}])[0]
+        try:
+            head, claims, sig = t['id_token'].split('.')
+            header, payload = json.loads(b64url_decode(head)), json.loads(b64url_decode(claims))
+            n, e, raw_sig = (b64url_decode(x) for x in (jwk['n'], jwk['e'], sig))
+        except (KeyError, ValueError, TypeError) as err:
+            raise Fail('the ID token or the JWKS is malformed', error=str(err))
+        expect(header.get('alg') == 'RS256' and header.get('kid') == jwk.get('kid'),
+               'the ID token does not name the key in the JWKS', received=header)
+        expect((payload.get('iss'), payload.get('sub'), payload.get('aud')) == (p.get('issuer'), u.get('sub'), 'health'),
+               'the ID token has the wrong issuer, user or client', received=payload)
+        expect(rs256_verify(n, e, raw_sig, ('%s.%s' % (head, claims)).encode()),
+               'the ID token signature does not verify against the published JWKS')
+        who = c.call('idp/%s/userinfo' % p['id'], headers={'Authorization': 'Bearer ' + t['access_token']})
+        expect(who.get('sub') == u.get('sub'), 'userinfo returned another user', received=who)
+    finally:
+        c.call('idp/delete', {'ref': p['ref']}, expect=None)
+    return {'checked': 'provider made, user signed in, ID token verified from the JWKS (RS256), userinfo, provider deleted'}
+
+
 def probe_webhook(c):
     k = c.ns + '.webhook'
     c.call('webhook/clear', {'key': k})
@@ -502,7 +535,7 @@ def _listen(c, ref):
 
 PROBES = {'lists': probe_lists, 'names': probe_names, 'lock': probe_lock, 'mail': probe_mail,
           'sms': probe_sms, 'webhook': probe_webhook, 'totp': probe_totp,
-          'passkey': probe_passkey, 'jwt': probe_jwt, 'qr': probe_qr,
+          'passkey': probe_passkey, 'jwt': probe_jwt, 'idp': probe_idp, 'qr': probe_qr,
           'perf': probe_perf, 'recon': probe_recon, 'voice': probe_voice}
 
 
