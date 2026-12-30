@@ -19,7 +19,7 @@ from locust.exception import StopUser
 from locust.runners import WorkerRunner
 
 import person
-from ltlib import ACTIVE, BASE, IDP_CLIENTS, IDP_METHODS, JWT_KEYS, NS, StateWatcher, checked, control, idp_clients, jwt_keys, \
+from ltlib import ACTIVE, BASE, IDP_CLIENTS, IDP_METHODS, JWT_KEYS, NS, PERF_KEY, StateWatcher, checked, control, idp_clients, jwt_keys, \
     query, set_var
 from person import code, rnd
 
@@ -80,9 +80,13 @@ class Tester(HttpUser):
     # ---- the states
     def do_names(self):
         list_id = rnd.choice(watcher.lists)
+        started = time.perf_counter()
         names = self.api('/names/get', {'region': 'ANY'})
         if not names:
             return
+        # Each names/get, as this user saw it, goes to perf: run.py reads the statistics back.
+        self.api('/perf/add', {'key': PERF_KEY, 'value': round((time.perf_counter() - started) * 1000, 1)},
+                 lambda b: None if b.get('recorded') == 1 else f"perf/add did not record one value: {b}")
         who = person.make(names)
         if not self.api('/lists/push', {'key': list_id, **who}):
             return

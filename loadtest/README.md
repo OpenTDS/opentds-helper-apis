@@ -38,12 +38,13 @@ the time; `LOADTEST_NAMESPACE` overrides both. A namespace can be used once.
 | `<ns>_device_<random>` | one passkey |
 | `<ns>_jwt` | the run's two `jwt` signing keys (RS256 and ES256), until the end of the run |
 | `<ns>_idp` | the run's identity provider and its two clients (one with a secret, one with PKCE), until the end of the run |
+| `<ns>_names_get` | (`perf` key) the time of every `names/get` in the main load |
 
 ## States
 
 | State | Each iteration |
 |---|---|
-| `names` | a random female or male name -> `lists/push` to a random list -> the person as one JSON event to `webhook/receive` -> `recon/expect` on the user id |
+| `names` | a random female or male name -> its time, as the user saw it, to `perf/add` -> `lists/push` to a random list -> the person as one JSON event to `webhook/receive` -> `recon/expect` on the user id |
 | `totp` | a random user from a random list -> `totp/set` with a new secret |
 | `passkey` | a random user from a random list -> `passkey/register` on a new device |
 | `webhook` | `webhook/pop` from a random queue -> `recon/confirm` on the user id |
@@ -66,6 +67,12 @@ The run fails if:
 * any user id is still short when the load is complete, or is **ever** seen as over;
 * any of the three scripts stops early.
 
+Also if `perf/stats` does not count exactly as many `names/get` times as were sent with `perf/add`.
+
+The summary has the main load's requests by state, then every `recon` call in a table of its own
+(the main load's `expect` and `confirm`, and the watcher's `recon/list` calls), then the `names/get`
+times read back from `perf/stats`.
+
 Response times are reported, not judged. Results are in `loadtest-results/`: `summary.md`, a
 Locust HTML report per script, and `recon-timeline.csv` (short and over through the run).
 
@@ -78,7 +85,7 @@ Locust HTML report per script, and `recon-timeline.csv` (short and over through 
   the distance to your region. Compare runs from the same place only.
 * **Data left behind.** Only the `jwt` signing keys and the identity provider are deleted at the end. Webhook events, recon sets and passkeys
   expire; lists, variables and TOTP secrets do not.
-* Not covered: `mail`, `sms`, `voice`, `health` and `trace` (on purpose), and `perf`. `jwt/keys/create` is called only
+* Not covered: `mail`, `sms`, `voice`, `health` and `trace` (on purpose). `perf` is used only for `perf/add`. `jwt/keys/create` is called only
   twice, in setup: making RSA keys under load would measure the search for primes. `idp/create`, once, for the same
   reason. The load test reads ID tokens but does not check their signatures, which would be work for the
   load generator; `userinfo` checks the access token's, and the regression suite checks both.

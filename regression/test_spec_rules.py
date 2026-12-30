@@ -20,6 +20,8 @@ Each rule is a documented promise, not a guess:
 """
 import base64
 import json
+import re
+import time
 
 import pytest
 from cryptography.hazmat.primitives import serialization as ser
@@ -27,7 +29,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 
 from conftest import get_spec
 
-GENERATED = ['lists', 'jwt', 'idp']          # services whose rules are generated; more are added as they are covered
+GENERATED = ['lists', 'names', 'lock', 'webhook', 'totp', 'passkey', 'jwt', 'idp', 'qr', 'perf', 'recon', 'health']
 
 SPEC = get_spec()
 # What an application calls follows OAuth and OpenID Connect instead of these rules (its errors,
@@ -105,6 +107,71 @@ def b64(data):
 
 JWT = None
 IDP = None
+OTHER = None
+KEY_RE = re.compile(r'[A-Za-z0-9+][A-Za-z0-9._:@+=-]{0,127}')     # a key the API accepts
+
+
+class Other:
+    """Real values for the other services, where the documented examples cannot be sent together
+    as they are: some are alternatives to each other (region / notregion, text / text64, a body of
+    values / value=), some need something to exist first (a TOTP secret), and some have no example
+    at all (a perf/assert check, a recon value)."""
+    SECRET = 'JBSWY3DPEHPK3PXP'
+    VALUES = b'209829094\n209829095\n'
+
+    def __init__(self, api):
+        self.api = api
+
+    def drop(self, op):
+        """Example parameters to leave out: the other half of a pair the API takes one of."""
+        return {
+            'names/get': {'notregion'},
+            'qr/get': {'text64'},
+            'totp/get': {'secret'},                  # the secret is stored first: see values()
+            # perfkey: the example names one perf key for every run; info: the body names no such column.
+            'recon/expect': {'value64', 'perfkey', 'info'} | ({'value'} if op.has_body else set()),
+            'recon/confirm': {'value64', 'perfkey', 'info'} | ({'value'} if op.has_body else set()),
+        }.get(op.action, set())
+
+    def values(self, op, key):
+        if op.action == 'totp/get':
+            # key + user reads a stored secret; secret= alone computes without one. Store it, so
+            # the request is about the key and its parameters, as the rules are.
+            self.api.ok('totp/set', {'key': key, 'user': 'alice@example.com', 'secret': self.SECRET})
+            return {}
+        if op.action == 'perf/assert':
+            # A check is required. Give the key two data points a minute apart: with none, each check
+            # is answered in a shorter form than the document describes, and with one the
+            # throughput is null.
+            if KEY_RE.fullmatch(key):
+                now = int(time.time())
+                for at in (now - 60, now):
+                    self.api.call('GET', 'perf/add', {'key': key, 'value': 250, 'time': at}, contract=False)
+            return {'p90lt': 1000}
+        if op.action in ('recon/expect', 'recon/confirm') and not op.has_body:
+            return {'value': '209829094'}
+        if op.action == 'passkey/set':
+            return {'privatekey64': base64.b64encode(ec.generate_private_key(ec.SECP256R1()).private_bytes(
+                ser.Encoding.DER, ser.PrivateFormat.PKCS8, ser.NoEncryption())).decode()}
+        return {}
+
+    def body(self, op):
+        if op.service == 'passkey':                 # the options from the relying party, as JSON
+            return json.dumps({'challenge': 'kQ3n0x5gZbKkF0mSx2a4Rw'}).encode(), {'Content-Type': 'application/json'}
+        if op.service == 'recon':                   # the example asks for format=csv
+            return b'value\n' + self.VALUES, {'Content-Type': 'text/csv'}
+        return None, None
+
+    def keep(self, r):
+        pass
+
+    def alone(self, op, params):
+        """totp/get computes from secret= only without a key: with key and user it reads the stored
+        secret, and its digits, period and algorithm with it. Their rules are for that form."""
+        if op.action == 'totp/get':
+            params = {n: v for n, v in params.items() if n not in ('key', 'user')}
+            params['secret'] = self.SECRET
+        return params
 
 
 class Idp:
@@ -155,6 +222,12 @@ def _idp(api):
         api.call('GET', 'idp/delete', {'ref': ref}, contract=False)
 
 
+@pytest.fixture(scope='module', autouse=True)
+def _other(api):
+    global OTHER
+    OTHER = Other(api)
+
+
 @pytest.fixture(autouse=True)
 def _jwt(api):
     global JWT
@@ -173,10 +246,14 @@ def action(op):
 
 def params_for(op, key, only_required=False):
     maker = {'jwt': JWT, 'idp': IDP}.get(op.service)
-    real = maker.values(op) if maker else {}
-    return {p['name']: real[p['name']] if p['name'] in real else sample(p, key)
-            for p in op.params if p.get('required') or not only_required
-            if p.get('required') or 'example' in p}
+    real = maker.values(op) if maker else OTHER.values(op, key)
+    drop = set() if maker else OTHER.drop(op)
+    out = {p['name']: real[p['name']] if p['name'] in real else sample(p, key)
+           for p in op.params if p.get('required') or not only_required
+           if (p.get('required') or 'example' in p) and p['name'] not in drop}
+    known = {p['name'] for p in op.params}
+    out.update({n: v for n, v in real.items() if n in known and n not in out and not only_required})
+    return out
 
 
 def send(api, op, params, method=None, path=None, query=None, contract=True):
@@ -186,7 +263,9 @@ def send(api, op, params, method=None, path=None, query=None, contract=True):
     if op.has_body and maker:
         data, headers = maker.body(op)
     elif op.has_body:
-        data, headers = b'a,b\n1,2\n', {'Content-Type': 'text/csv'}
+        data, headers = OTHER.body(op)
+        if data is None:
+            data, headers = b'a,b\n1,2\n', {'Content-Type': 'text/csv'}
     r = api.call(method, path or action(op), params, query=query, data=data, headers=headers,
                  contract=contract)
     if maker:
@@ -250,7 +329,7 @@ ENUM = [(op, p['name']) for op in OPS for p in op.params if 'enum' in p.get('sch
 
 @pytest.mark.parametrize('op,name', LETTERS, ids=[f'{o.id} {n}=abc' for o, n in LETTERS])
 def test_letters(api, newkey, op, name):
-    params = params_for(op, newkey())
+    params = OTHER.alone(op, params_for(op, newkey()))
     params[name] = 'abc'
     r = send(api, op, params)
     assert r.status == 400, r.describe()
@@ -258,7 +337,7 @@ def test_letters(api, newkey, op, name):
 
 @pytest.mark.parametrize('op,name', ENUM, ids=[f'{o.id} {n}=bogus' for o, n in ENUM])
 def test_enum(api, newkey, op, name):
-    params = params_for(op, newkey())
+    params = OTHER.alone(op, params_for(op, newkey()))
     params[name] = 'bogus'
     r = send(api, op, params)
     assert r.status == 400, r.describe()

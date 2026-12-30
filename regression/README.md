@@ -16,18 +16,22 @@ python -m pytest regression --base-url https://api.example.com/v1 -n 4
 | File | Tests | What |
 |---|---:|---|
 | `test_deployment.py` | 9 | the deployed version matches this checkout; discovery documents; the service index |
-| `test_spec_rules.py` | 616 | the rules every endpoint promises (llms.txt section 1), generated from the OpenAPI document for each covered service: documented responses, missing and malformed parameters, case-insensitive names, POST = GET, OPTIONS, key validation, unknown actions |
+| `test_spec_rules.py` | 1504 | the rules every endpoint promises (llms.txt section 1), generated from the OpenAPI document for every service: documented responses, missing and malformed parameters, case-insensitive names, POST = GET, OPTIONS, key validation, unknown actions |
 | `test_lists.py` | 153 | `lists` in depth: pop order and exhaustion, cyclepop passes, random, paging, reset and clear, variables and long polls, counters and their limits, the cleanup register, CSV/JSON import rules, the S3 upload, and parallel callers |
 | `test_jwt.py` | 51 | `jwt`: every algorithm checked with PyJWT from the published JWKS, saved keys (PEM, encrypted, JWK), RSA key lengths, life and its cap, each negative test, verify, deletion, and parallel callers |
 | `test_idp.py` | 157 | `idp`: whole federated sign-ins checked with PyJWT, the sign-in page and what it refuses, redirect addresses, PKCE, one-time codes, every grant, response type and mode, sign-in methods (`amr`, `acr`, `auth_time`, refusals), refresh, userinfo, introspection, revocation, logout, users, clients, deletion, expiry, and parallel callers |
+| `test_names_lock_qr.py` | 32 | `names`: regions, personas, shared and gendered surnames, name order, seeds, ASCII copies, `notregion`, unknown regions; `lock`: acquire, contention, release by `ref`, stale refs, `wait`; `qr`: the PNG and its size, `text64`, scale, border, version, error correction, SVG and HTML |
+| `test_webhook_totp_perf.py` | 46 | `webhook`: what is stored for each method, `status`, binary bodies, pop order, `remaining`, list order and `limit`, `since` in milliseconds, reset, clear, `settle`, `wait`, and parallel pops; `totp`: the RFC 6238 vectors for every algorithm, adjacent codes, period, stored secrets; `perf`: add, stats, errors, back-dated samples, series, assert and `strict`, keys, export, clear, and parallel adds |
+| `test_recon.py` | 33 | `recon`: expect and confirm, the counts and how they balance, `strict`, counting without deduplication, case, trimming, `suffix`, `value64`, fields and `info`, text/CSV/JSON bodies, list by status, paging, CSV, cyclepop, clear, `perfkey`, `wait`, and parallel writers |
+| `test_passkey_health.py` | 30 | `passkey` (for `localhost`): registration and sign-in signatures verified with the registered public key for every algorithm, options in the body and in `options64`, the relying-party list, counters, choosing a passkey, every corruption, `uv`, `format`, list, get, import, delete, clear; `health`: the build, `X-Build`, the self-test and its cache |
 
 Every response is also validated against the OpenAPI document as it arrives
 (`rglib/client.py`), so a contract break fails the test that caused it.
 
-Covered so far: `lists`, `jwt` and `idp` (what applications call, such as `idp/{id}/token`, is
-in `test_idp.py` only: it follows OAuth, not the rules of section 1). The other services follow the same pattern: add the
-service to `GENERATED` in `test_spec_rules.py` (with real values, as `Jwt` does there, where
-the documented examples cannot be used as they are) and write its `test_<service>.py`.
+Every service is covered (what applications call, such as `idp/{id}/token`, is in `test_idp.py`
+only: it follows OAuth, not the rules of section 1). Where the documented examples cannot be
+sent together as they are, `test_spec_rules.py` supplies real values: `Jwt`, `Idp` and `Other`
+there. Its `passkey` rules use `testthis.now`, so the deployment must accept that relying party.
 
 ## The recon gate
 

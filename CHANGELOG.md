@@ -7,6 +7,19 @@ to `/v1`.
 
 ## Unreleased
 
+### Changed
+
+- The load test times each `names/get` in the main load and records it with `perf/add` under
+  `<namespace>_names_get`. The summary reads it back with `perf/stats`, and the run fails if
+  `perf` counts a different number of values than were sent.
+- The load-test summary has a table of every `recon` call: the main load's `recon/expect` and
+  `recon/confirm`, and the watcher's `recon/list` calls, which were measured but not shown.
+- The regression suite covers every service the suite can reach without mail or a phone.
+  `test_spec_rules.py` now generates the rules for `names`, `lock`, `webhook`, `totp`,
+  `passkey`, `qr`, `perf`, `recon` and `health` as well, with real values where the documented
+  examples cannot be sent together (1,504 tests). New in-depth files: `test_names_lock_qr.py`,
+  `test_webhook_totp_perf.py`, `test_recon.py` and `test_passkey_health.py` (141 tests).
+
 ## 1.7.0 - not yet released
 
 ### Added

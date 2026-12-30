@@ -16,6 +16,8 @@ import secrets
 import subprocess
 import sys
 import time
+import urllib.parse
+import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATES = ('names', 'totp', 'passkey', 'webhook', 'lock', 'qr', 'jwt', 'idp')
@@ -90,7 +92,7 @@ def main():
     if hasattr(sys.stdout, 'reconfigure'):
         sys.stdout.reconfigure(errors='replace')
     print(text)
-    return 1 if any(codes.values()) else 0
+    return 1 if any(codes.values()) or text.startswith('## Load test: FAILED') else 0
 
 
 def rows(path):
@@ -98,6 +100,30 @@ def rows(path):
         return []
     with open(path, newline='', encoding='utf-8') as f:
         return list(csv.DictReader(f))
+
+
+def perf_section(base, ns, stats, problems):
+    """The time of each names/get, as the users saw it, read back from the API's own perf service."""
+    out = ['', '### perf: names/get as the users timed it', '']
+    sent = sum(int(r['Request Count']) - int(r['Failure Count']) for r in stats if r['Name'] == 'names perf/add')
+    try:
+        url = base + '/perf/stats?' + urllib.parse.urlencode({'key': ns + '_names_get', 'p': '50,95,99'})
+        with urllib.request.urlopen(url, timeout=40) as r:
+            p = json.load(r)
+    except Exception as e:      # noqa: BLE001 - reported as a problem, not a crash
+        problems.append(f'- perf: perf/stats failed: {e}')
+        return out + ['perf/stats gave no result.']
+    out += ['| key | count | mean ms | median ms | p95 ms | p99 ms | max ms |',
+            '|---|---:|---:|---:|---:|---:|---:|',
+            f"| `{p['key']}` | {p['count']} | {fmt(p['mean'])} | {fmt(p.get('p50'))} | {fmt(p.get('p95'))} | "
+            f"{fmt(p.get('p99'))} | {fmt(p['max'])} |"]
+    if p['count'] != sent:
+        problems.append(f"- perf: {sent} values were recorded with perf/add, but perf/stats counts {p['count']}")
+    return out
+
+
+def fmt(v):
+    return '-' if v is None else f'{v:.1f}'
 
 
 def summary(results, ns, a, codes, seconds):
@@ -112,6 +138,18 @@ def summary(results, ns, a, codes, seconds):
         rate = int(r['Request Count']) / a.state_seconds
         out.append(f"| {r['Name']} | {r['Request Count']} | {r['Failure Count']} | {rate:.1f} | "
                    f"{r['50%']} | {r['95%']} | {r['99%']} |")
+    # Every recon call, from all three scripts: the main load's expect and confirm, and the
+    # watcher's list calls (c_recon.py), which run without pause through the whole test.
+    out += ['', '### Recon calls', '',
+            '| request | script | count | failed | median ms | p95 ms | p99 ms | max ms |',
+            '|---|---|---:|---:|---:|---:|---:|---:|']
+    for s in SCRIPTS:
+        for r in rows(os.path.join(results, s + '_stats.csv')):
+            if r['Name'] != 'Aggregated' and 'recon/' in r['Name']:
+                out.append(f"| {r['Name']} | {s} | {r['Request Count']} | {r['Failure Count']} | {r['50%']} | "
+                           f"{r['95%']} | {r['99%']} | {float(r['Max Response Time']):.0f} |")
+    problems = []
+    out += perf_section(a.base_url, ns, stats, problems)
     path = os.path.join(results, 'recon-final.json')
     out += ['', '### Recon', '']
     if os.path.exists(path):
@@ -123,7 +161,6 @@ def summary(results, ns, a, codes, seconds):
                        f"{t['unexpected']} over.")
     else:
         out.append('The recon watch gave no result.')
-    problems = []
     for s in SCRIPTS:
         with open(os.path.join(results, s + '.log'), encoding='utf-8', errors='replace') as f:
             lines = [ln.strip() for ln in f if ln.strip()]
@@ -137,6 +174,8 @@ def summary(results, ns, a, codes, seconds):
     if failures:
         out += ['', '### Failed requests', ''] + [
             f"- {f['Occurrences']} x {f['Name']}: {f['Error'][:200]}" for f in failures[:20]]
+    if any(x.startswith('- perf:') for x in problems):      # perf lost or invented values: the run fails
+        out[0] = '## Load test: FAILED'
     return '\n'.join(out) + '\n'
 
 
